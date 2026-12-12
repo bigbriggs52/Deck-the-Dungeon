@@ -31,7 +31,10 @@ export interface PlayerState {
   totalSpins: number;
   storyProgress: { chapter: number; battle: number }; // next battle to play (0-based battle)
   stats: { wins: number; losses: number; taps: number; merges: number };
+  tutorial: number; // index into the tutorial steps; TUTORIAL_DONE when finished or skipped
 }
+
+export const TUTORIAL_DONE = 999;
 
 export function emptyDust(): Record<SpeciesId, number> {
   return Object.fromEntries(SPECIES_LIST.map((s) => [s, 0])) as Record<SpeciesId, number>;
@@ -60,6 +63,7 @@ export function newPlayer(rng: Rng, now = Date.now()): PlayerState {
     totalSpins: 0,
     storyProgress: { chapter: 0, battle: 0 },
     stats: { wins: 0, losses: 0, taps: 0, merges: 0 },
+    tutorial: 0,
   };
 }
 
@@ -164,6 +168,7 @@ export function spin(p: PlayerState, rng: Rng): SpinResult | null {
   if (!useFree && p.coins < cost) return null;
   let reels: SlotSymbol[] = [0, 1, 2].map(() => weighted(rng, reelWeights(p)));
   let pity = false;
+  if (p.totalSpins === 0) reels = ['pack', 'pack', 'dust']; // first spin always wins a pack (tutorial)
   if (p.spinsSincePity + 1 >= PITY_SPINS && !(reels[0] === 'gem' && reels[1] === 'gem' && reels[2] === 'gem')) {
     reels = ['gem', 'gem', 'gem'];
     pity = true;

@@ -11,6 +11,7 @@ import jokes from '../content/jokes.json';
 import { Art, CardView } from './CardView';
 import type { MatchSetup } from './Play';
 import { useStore } from './store';
+import { MATCH_COACH } from './Tutorial';
 
 export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => void }) {
   const { player, update, toast } = useStore();
@@ -22,6 +23,7 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
   const [showLog, setShowLog] = useState(false);
   const [reward, setReward] = useState<{ r: BattleReward; outcome: string; line: string } | null>(null);
   const [confirmRetreat, setConfirmRetreat] = useState(false);
+  const [coachHidden, setCoachHidden] = useState(0);
 
   const hand = state.sides[0].hand;
   const mojo = mojoLeft(state, 0, pending);
@@ -66,7 +68,7 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
   };
 
   const chapter = setup.chapter !== undefined ? CHAPTERS[setup.chapter] : null;
-  const title = chapter ? `${chapter.name.split(':')[0]} · ${setup.battle === 5 ? 'BOSS' : `Battle ${(setup.battle ?? 0) + 1}`}` : `Practice · Bot Lv${setup.botLevel}`;
+  const title = setup.tutorial ? 'Tutorial Battle' : chapter ? `${chapter.name.split(':')[0]} · ${setup.battle === 5 ? 'BOSS' : `Battle ${(setup.battle ?? 0) + 1}`}` : `Practice · Bot Lv${setup.botLevel}`;
 
   const selectedCard = useMemo(() => hand.find((c) => c.id === selected) ?? null, [hand, selected]);
 
@@ -154,6 +156,11 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
         </div>
         <button className="btn end-turn" disabled={!!state.result} onClick={endTurn}>{pending.length ? 'Play!' : 'End turn'}</button>
       </div>
+      {setup.tutorial && !state.result && MATCH_COACH[state.turn] && coachHidden !== state.turn && (
+        <div className="coach" onClick={() => setCoachHidden(state.turn)}>
+          <b>Coach:</b> {MATCH_COACH[state.turn]} <span className="muted small">(tap to hide)</span>
+        </div>
+      )}
       {selectedCard && <div className="selected-info">{cardText(selectedCard)} <button className="link" onClick={() => setInspect(selectedCard)}>details</button></div>}
 
       {inspect && (

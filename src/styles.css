@@ -234,3 +234,18 @@ select, input { font: inherit; }
 .toast.good { border-color: var(--good); }
 .toast.bad { border-color: var(--bad); }
 @keyframes drop { from { transform: translateY(-10px); opacity: 0; } }
+
+/* Tutorial */
+.tutorial { position: fixed; left: 0; right: 0; bottom: calc(64px + var(--safe-b)); z-index: 25; display: flex; justify-content: center; padding: 0 10px; pointer-events: none; }
+.tutorial.center { top: 0; bottom: 0; align-items: center; background: #000a; pointer-events: auto; }
+.tut-card { pointer-events: auto; width: 100%; max-width: 440px; background: linear-gradient(160deg, #3b1f5c, #241a35); border: 2px solid var(--accent); border-radius: 18px; padding: 12px 14px; box-shadow: 0 10px 30px #000a; animation: drop 0.25s ease-out; position: relative; }
+.tut-progress { position: absolute; right: 12px; top: 10px; font-size: 11px; color: var(--muted); font-weight: 700; }
+.tut-title { font-weight: 900; font-size: 16px; margin-bottom: 4px; color: var(--accent); }
+.tut-text { font-size: 14px; line-height: 1.4; }
+.tut-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.tut-pulse { position: relative; z-index: 1; animation: tutpulse 1s ease-in-out infinite; }
+@keyframes tutpulse { 0%, 100% { box-shadow: 0 0 0 0 #ffb03bcc; } 50% { box-shadow: 0 0 0 8px #ffb03b00, 0 0 24px 6px #ffb03b88; } }
+.tab.tut-pulse { border-radius: 14px; }
+.coach { position: absolute; left: 8px; right: 8px; bottom: calc(80px + var(--safe-b)); z-index: 4; background: #3b1f5c; border: 2px solid var(--accent); border-radius: 12px; padding: 9px 11px; font-size: 13px; line-height: 1.35; box-shadow: 0 6px 20px #000a; }
+.perks { background: var(--panel2); border-radius: 12px; padding: 10px 12px; font-size: 13px; display: flex; flex-direction: column; gap: 5px; }
+.perk-title { font-weight: 800; color: var(--accent); }

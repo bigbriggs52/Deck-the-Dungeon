@@ -5,10 +5,12 @@ import { createMatch, deckProblems, MatchState } from '../game/match';
 import { activeDeck, deckCards } from '../game/player';
 import jokes from '../content/jokes.json';
 import { MatchView } from './MatchView';
+import { currentTutorialStep } from './Tutorial';
 import { useStore } from './store';
 
 export interface MatchSetup {
   mode: 'practice' | 'story';
+  tutorial?: boolean;
   botLevel: number;
   chapter?: number;
   battle?: number;
@@ -25,7 +27,7 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
   const deck = deckCards(player, activeDeck(player));
   const problems = deckProblems(deck);
 
-  const start = (mode: 'practice' | 'story', botLevel: number, chapter?: number, battle?: number) => {
+  const start = (mode: 'practice' | 'story', botLevel: number, chapter?: number, battle?: number, tutorial = false) => {
     if (problems.length) { toast(problems[0], 'bad'); onNavigate('decks'); return; }
     const rng = Math.random;
     const ch = chapter !== undefined ? CHAPTERS[chapter] : undefined;
@@ -37,10 +39,10 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
       botDeck,
       playerLevel: player.level,
       playerName: 'You',
-      botName: ch ? (isBoss ? ch.boss.name.split(',')[0] : `${ch.name.split(': ')[1]} Bot`) : `Practice Bot Lv${botLevel}`,
+      botName: tutorial ? 'Training Dummy' : ch ? (isBoss ? ch.boss.name.split(',')[0] : `${ch.name.split(': ')[1]} Bot`) : `Practice Bot Lv${botLevel}`,
       fixedMap: ch?.fixedMap,
     });
-    setMatch({ mode, botLevel, chapter, battle, state });
+    setMatch({ mode, botLevel, chapter, battle, state, tutorial });
   };
 
   if (match) return <MatchView setup={match} onExit={() => setMatch(null)} />;
@@ -49,6 +51,9 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
 
   return (
     <div className="screen play">
+      {currentTutorialStep(player)?.id === 'battle' && (
+        <button data-tut="battle" className="btn big" onClick={() => start('practice', 1, undefined, undefined, true)}>Tutorial Battle</button>
+      )}
       <h3 className="section-title">Story mode</h3>
       <div className="list">
         {CHAPTERS.map((ch, ci) => {

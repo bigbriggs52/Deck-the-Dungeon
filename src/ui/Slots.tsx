@@ -52,7 +52,7 @@ export function Slots() {
         </div>
         <div className="slot-prize">{prize ? prize.label : spinning ? 'Spinning…' : 'Match symbols to win packs, dust and coins.'}</div>
         {prize && prizeDetail(prize)}
-        <button className="btn big spin-btn" disabled={!canSpin} onClick={doSpin}>
+        <button data-tut="spin" className="btn big spin-btn" disabled={!canSpin} onClick={doSpin}>
           {player.freeSpins > 0 ? `FREE SPIN (${player.freeSpins})` : `SPIN · 🪙 ${fmt(spinCost(player))}`}
         </button>
         <div className="pity">

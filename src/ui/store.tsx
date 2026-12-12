@@ -77,6 +77,7 @@ export function useStore(): Store {
 }
 
 export function fmt(n: number): string {
+  if (n < 10 && !Number.isInteger(n)) return (Math.floor(n * 10) / 10).toString();
   if (n < 1000) return Math.floor(n).toString();
   const units = ['K', 'M', 'B', 'T'];
   let u = -1;

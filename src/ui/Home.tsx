@@ -29,7 +29,7 @@ export function Home() {
       <div className="tapper-card">
         <div className="tapper-title">Fan Mail Desk</div>
         <div className="tapper-sub">{fmt(coinsPerTap(player))} per tap · {fmt(idleRate(player))}/sec from managers</div>
-        <div className={`tap-zone ${squish ? 'squish' : ''}`} onPointerDown={onTap}>
+        <div data-tut="tap" className={`tap-zone ${squish ? 'squish' : ''}`} onPointerDown={onTap}>
           <div className="tap-mail">📬</div>
           <div className="tap-hint">TAP!</div>
           {pops.map((p) => <span key={p.id} className="pop" style={{ left: p.x, top: p.y }}>{p.text}</span>)}
@@ -39,7 +39,7 @@ export function Home() {
       <h3 className="section-title">Upgrades</h3>
       <div className="list">
         <UpgradeRow
-          emoji="📣" name="Louder Fans" detail={`Level ${player.tapLevel} · +1 per tap`}
+          emoji="📣" name="Louder Fans" detail={`Level ${player.tapLevel} · ${fmt(coinsPerTap(player))}/tap now · next level +${fmt(1 + Math.floor(player.level / 10))}/tap`}
           cost={tapUpgradeCost(player)} coins={player.coins}
           onBuy={() => update((p) => { const r = buyTapUpgrade(p); if (!r) return p; levelUpToast(r.levelsGained); return r.state; })}
         />
@@ -55,8 +55,8 @@ export function Home() {
           }
           return (
             <UpgradeRow
-              key={m.id} img={m.art} emoji={m.emoji} name={m.name}
-              detail={`Level ${owned} · ${fmt(m.rate)}/sec each`}
+              key={m.id} img={m.art} emoji={m.emoji} name={m.name} tut={m.id === 'intern' ? 'hire' : undefined}
+              detail={owned ? `Level ${owned} · earns ${fmt(m.rate * owned)}/sec · next level +${fmt(m.rate)}/sec` : `Hire to earn ${fmt(m.rate)}/sec, even while you're away`}
               cost={managerCost(player, m.id)} coins={player.coins}
               onBuy={() => update((p) => { const r = buyManager(p, m.id); if (!r) return p; levelUpToast(r.levelsGained); return r.state; })}
             />
@@ -68,7 +68,7 @@ export function Home() {
   );
 }
 
-function UpgradeRow({ emoji, img, name, detail, cost, coins, onBuy }: { emoji: string; img?: string; name: string; detail: string; cost: number; coins: number; onBuy: () => void }) {
+function UpgradeRow({ emoji, img, name, detail, cost, coins, onBuy, tut }: { emoji: string; img?: string; name: string; detail: string; cost: number; coins: number; onBuy: () => void; tut?: string }) {
   const [imgOk, setImgOk] = useState(true);
   return (
     <div className="row">
@@ -77,7 +77,7 @@ function UpgradeRow({ emoji, img, name, detail, cost, coins, onBuy }: { emoji: s
         <div className="row-name">{name}</div>
         <div className="row-detail">{detail}</div>
       </div>
-      <button className="btn buy" disabled={coins < cost} onClick={onBuy}>🪙 {fmt(cost)}</button>
+      <button data-tut={tut} className="btn buy" disabled={coins < cost} onClick={onBuy}>🪙 {fmt(cost)}</button>
     </div>
   );
 }

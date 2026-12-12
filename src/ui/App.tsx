@@ -1,5 +1,8 @@
 import { useState } from 'react';
-import { xpToNext } from '../game/player';
+import { botTier, BOT_TIER_TEXT } from '../game/bot';
+import { hotZone } from '../game/cards';
+import { coinsPerTap, spinCost, xpToNext } from '../game/player';
+import { Tutorial } from './Tutorial';
 import { Cards } from './Cards';
 import { Decks } from './Decks';
 import { Home } from './Home';
@@ -46,12 +49,14 @@ export function App() {
 
       <nav className="tabbar">
         {TABS.map((t) => (
-          <button key={t.id} className={`tab ${tab === t.id ? 'on' : ''}`} onClick={() => setTab(t.id)}>
+          <button key={t.id} data-tab={t.id} className={`tab ${tab === t.id ? 'on' : ''}`} onClick={() => setTab(t.id)}>
             <span className="tab-icon">{t.icon}</span>
             <span className="tab-label">{t.label}</span>
           </button>
         ))}
       </nav>
+
+      <Tutorial tab={tab} />
 
       <div className="toasts">
         {toasts.map((t) => <div key={t.id} className={`toast ${t.kind ?? ''}`}>{t.text}</div>)}
@@ -72,7 +77,15 @@ export function App() {
         <div className="modal-bg" onClick={() => setMenu(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2>Level {player.level}</h2>
-            <p className="muted">{player.xp} / {need} XP to the next level. Level up by winning battles, hiring managers and merging cards. Higher levels make the bots smarter and your spins luckier.</p>
+            <p className="muted">{player.xp} / {need} XP to the next level. Earn XP by winning battles (60), losing battles (20), hiring managers, merging cards and clearing story chapters.</p>
+            <div className="perks">
+              <div className="perk-title">What your level does right now</div>
+              <div>Rarity hot zone: rolls of <b>{hotZone(player.level)}+</b> count toward rarity (90+ at level 1, 80+ at level 50)</div>
+              <div>Tap bonus: <b>×{1 + Math.floor(player.level / 10)}</b> coins per tap (goes up every 10 levels)</div>
+              <div>Bots: {BOT_TIER_TEXT[botTier(player.level)]}</div>
+              <div>Spin cost: <b>{spinCost(player)}</b> coins · {coinsPerTap(player)} per tap</div>
+              <div>New maps unlock at levels 3, 5, 8, 12, 16 and 20</div>
+            </div>
             <div className="stats">
               <div><b>{player.stats.wins}</b><span>Wins</span></div>
               <div><b>{player.stats.losses}</b><span>Losses</span></div>
