@@ -1,558 +1,578 @@
-// The match engine. Pure functions on a plain state object, so the same rules can run a bot now
-// and a human opponent (PvP) later.
+// The match engine: lands, mana, Mobs with Power/Defense, special moves, attacking and blocking.
+// Pure functions on a plain state object, so the same rules can run a bot now and PvP later.
+import { RARITIES, SPECIALS, SPECIES, SPECIES_LIST, SpeciesId, FightRule } from './data';
 import {
-  ABILITIES, CONSUMABLES, MAPS, MAP_BY_ID, MapId,
-} from './data';
-import {
-  Card, ConsumableCard, MobCard, abilityMagnitude, cardCost, cardName, consumableMagnitude, creatureOf,
-  mobBasePower, rollConsumable, templateOf,
+  Card, GadgetCard, LandCard, ManaCost, MobCard, PlayCard, cardCost, cardName, cardSpecies, creatureOf, gadgetOf,
+  mobStats, rarityPoints, specialMagnitude, spellMagnitude, spellOf, totalCost,
 } from './cards';
-import { Rng, mulberry32, pick, shuffle } from './rng';
+import { Rng, mulberry32, newId, shuffle } from './rng';
 
-export const TURNS = 8;
-export const MAP_SLOTS = 4;
-export const HAND_LIMIT = 8;
-export const DECK_SIZE = 25;
-export const MIN_MOBS = 15;
+export const DECK_SIZE = 30;
+export const MIN_LANDS = 8;
+export const START_LIFE = 20;
+export const OPENING_HAND = 7;
+export const HAND_LIMIT = 10;
+export const SUDDEN_DEATH_ROUND = 13; // from this round, both contestants lose 2 life each turn
 
 export type Side = 0 | 1; // 0 = player, 1 = opponent
 
-export interface UnitState {
+export interface Unit {
   uid: string;
   card: MobCard;
   owner: Side;
-  power: number; // current power before ongoing effects
-  turnPlayed: number;
-  bounce: boolean; // played on the bouncy map this turn
-  stuck: boolean; // can't be moved
+  power: number; // lasting Power (base plus permanent buffs)
+  defense: number; // lasting Defense
+  damage: number; // wears off at end of turn
+  tempPower: number;
+  tempDefense: number;
+  mimic: number | null; // Copycat: Power override this turn
+  tapped: boolean;
+  sick: boolean; // came out this turn
+  usedSpecial: boolean;
+  grown: number;
 }
-
-export interface TrickState { card: ConsumableCard; owner: Side }
-
-export interface MapState {
-  id: MapId;
-  effective: MapId; // differs only for the Mimic Closet
-  units: [UnitState[], UnitState[]];
-  tricks: [TrickState | null, TrickState | null];
-  firstPlayed: [boolean, boolean];
-}
+export interface LandUnit { uid: string; species: SpeciesId; tapped: boolean }
+export interface GadgetUnit { uid: string; card: GadgetCard; tapped: boolean }
 
 export interface SideState {
-  deck: Card[];
-  hand: Card[];
-  mojoNext: number; // one-time bonus next turn
-  mojoPerm: number; // bonus every turn (Audience Pit)
-  mojo: number; // available this turn
   name: string;
+  life: number;
+  deck: PlayCard[];
+  hand: PlayCard[];
+  units: Unit[];
+  lands: LandUnit[];
+  gadgets: GadgetUnit[];
+  pool: number; // floating mana of any species, gone at end of turn
+  landPlayed: boolean;
+  attacked: boolean;
 }
 
-export interface Play { cardId: string; map: number }
+export type Phase = 'main' | 'block' | 'over';
 
 export interface MatchState {
   seed: number;
-  rngState: number; // advanced every resolve so results stay deterministic
-  turn: number; // 1..8, 9 = finished
-  maps: MapState[];
+  rngState: number;
+  turn: number; // counts every turn by either side
+  active: Side;
+  phase: Phase;
+  attackers: string[];
   sides: [SideState, SideState];
   log: string[];
-  lastEvents: string[];
-  result: null | { winner: Side | 'draw'; maps: [number, number]; retreated?: Side };
-  crowdFavorite: Side | null;
+  result: null | { winner: Side | 'draw' };
 }
 
-// ---------- validation ----------
-export function deckProblems(cards: Card[]): string[] {
+// ---------- deck rules ----------
+export interface DeckList { cards: Card[]; lands: Partial<Record<SpeciesId, number>> }
+
+export function landCount(lands: Partial<Record<SpeciesId, number>>): number {
+  return Object.values(lands).reduce((s, n) => s + (n ?? 0), 0);
+}
+export function deckPoints(cards: Card[]): number {
+  return cards.reduce((s, c) => s + rarityPoints(c), 0);
+}
+export function deckSpecies(deck: DeckList): SpeciesId[] {
+  const set = new Set<SpeciesId>();
+  deck.cards.forEach((c) => { const s = cardSpecies(c); if (s) set.add(s); });
+  return SPECIES_LIST.filter((s) => set.has(s));
+}
+
+/** Problems that stop a deck from being played at all. */
+export function deckProblems(deck: DeckList): string[] {
   const p: string[] = [];
-  if (cards.length !== DECK_SIZE) p.push(`Deck needs exactly ${DECK_SIZE} cards (has ${cards.length}).`);
-  const mobs = cards.filter((c) => c.type === 'mob').length;
-  if (mobs < MIN_MOBS) p.push(`Deck needs at least ${MIN_MOBS} Mobs (has ${mobs}).`);
+  const total = deck.cards.length + landCount(deck.lands);
+  if (total !== DECK_SIZE) p.push(`A deck needs exactly ${DECK_SIZE} cards, lands included (has ${total}).`);
+  if (landCount(deck.lands) < MIN_LANDS) p.push(`A deck needs at least ${MIN_LANDS} lands.`);
+  if (!deck.cards.some((c) => c.type === 'mob')) p.push('A deck needs at least one Mob.');
   return p;
 }
 
-// ---------- setup ----------
-export function createMatch(opts: {
-  seed: number;
-  playerDeck: Card[];
-  botDeck: Card[];
-  playerName?: string;
-  botName?: string;
-  playerLevel: number;
-  fixedMap?: MapId;
-}): MatchState {
-  const rng = mulberry32(opts.seed);
-  const pool = MAPS.filter((m) => m.unlockLevel <= Math.max(1, opts.playerLevel) && m.id !== opts.fixedMap);
-  const chosen = shuffle(rng, pool).slice(0, opts.fixedMap ? 2 : 3).map((m) => m.id);
-  if (opts.fixedMap) chosen.unshift(opts.fixedMap);
-  const maps: MapState[] = chosen.map((id) => {
-    let effective: MapId = id;
-    if (id === 'mimiccloset') effective = pick(rng, MAPS.filter((m) => m.id !== 'mimiccloset')).id;
-    return { id, effective, units: [[], []], tricks: [null, null], firstPlayed: [false, false] };
-  });
-  const mkSide = (deck: Card[], name: string): SideState => {
-    const d = shuffle(rng, deck.map((c) => ({ ...c })));
-    return { deck: d.slice(3), hand: d.slice(0, 3), mojoNext: 0, mojoPerm: 0, mojo: 0, name };
-  };
-  const state: MatchState = {
-    seed: opts.seed,
-    rngState: Math.floor(rng() * 2 ** 31),
-    turn: 0,
-    maps,
-    sides: [mkSide(opts.playerDeck, opts.playerName ?? 'You'), mkSide(opts.botDeck, opts.botName ?? 'Bot')],
-    log: [],
-    lastEvents: [],
-    result: null,
-    crowdFavorite: null,
-  };
-  return startTurn(state);
+/** Problems with a specific story fight's rules. */
+export function fightProblems(deck: DeckList, rule: FightRule): string[] {
+  const p: string[] = [];
+  const pts = deckPoints(deck.cards);
+  if (pts > rule.budget) p.push(`Rarity points: ${pts} of ${rule.budget}. Swap some rare cards for commons.`);
+  if (rule.species) {
+    const bad = deck.cards.filter((c) => { const s = cardSpecies(c); return s && !rule.species!.includes(s); });
+    if (bad.length) p.push(`Only ${rule.species.map((s) => SPECIES[s].name).join(' and ')} allowed (${bad.length} other Mobs in deck).`);
+    const badLands = Object.entries(deck.lands).filter(([s, n]) => n && !rule.species!.includes(s as SpeciesId));
+    if (badLands.length) p.push('Your deck has lands of a species this fight does not allow.');
+  }
+  if (rule.maxRarity !== undefined) {
+    const over = deck.cards.filter((c) => c.rarity > rule.maxRarity!).length;
+    if (over) p.push(`Nothing above ${RARITIES[rule.maxRarity].name} allowed (${over} cards over).`);
+  }
+  if (rule.maxSpecies !== undefined) {
+    const n = deckSpecies(deck).length;
+    if (n > rule.maxSpecies) p.push(`At most ${rule.maxSpecies} species allowed (deck has ${n}).`);
+  }
+  return p;
 }
 
+export function toPlayCards(deck: DeckList): PlayCard[] {
+  const lands: LandCard[] = [];
+  for (const [s, n] of Object.entries(deck.lands)) {
+    for (let i = 0; i < (n ?? 0); i++) lands.push({ id: newId('l'), type: 'land', species: s as SpeciesId, rarity: 0 });
+  }
+  return [...deck.cards.map((c) => ({ ...c })), ...lands];
+}
+
+// ---------- setup ----------
 function nextRng(state: MatchState): Rng {
   const r = mulberry32(state.rngState);
   state.rngState = Math.floor(r() * 2 ** 31);
   return r;
 }
 
-export function isMapRevealed(state: MatchState, i: number): boolean {
-  return state.turn >= i + 1;
+/** Shuffle and deal 7, redealing up to 3 times to get 2-4 lands (keeps games from being decided by bad luck). */
+function deal(rng: Rng, cards: PlayCard[]): { hand: PlayCard[]; deck: PlayCard[] } {
+  let d = shuffle(rng, cards);
+  for (let tries = 0; tries < 3; tries++) {
+    const lands = d.slice(0, OPENING_HAND).filter((c) => c.type === 'land').length;
+    if (lands >= 2 && lands <= 4) break;
+    d = shuffle(rng, cards);
+  }
+  return { hand: d.slice(0, OPENING_HAND), deck: d.slice(OPENING_HAND) };
 }
 
-function mapEffect(state: MatchState, i: number): MapId | null {
-  return isMapRevealed(state, i) ? state.maps[i].effective : null;
+export function createMatch(opts: {
+  seed: number; playerDeck: PlayCard[]; botDeck: PlayCard[]; playerName?: string; botName?: string;
+  botStartsWith?: MobCard; first?: Side;
+}): MatchState {
+  const rng = mulberry32(opts.seed);
+  const mk = (cards: PlayCard[], name: string): SideState => {
+    const { hand, deck } = deal(rng, cards);
+    return { name, life: START_LIFE, deck, hand, units: [], lands: [], gadgets: [], pool: 0, landPlayed: false, attacked: false };
+  };
+  const sides: [SideState, SideState] = [mk(opts.playerDeck, opts.playerName ?? 'You'), mk(opts.botDeck, opts.botName ?? 'Bot')];
+  if (opts.botStartsWith) sides[1].hand.push(opts.botStartsWith);
+  const first: Side = opts.first ?? (rng() < 0.5 ? 0 : 1);
+  const state: MatchState = {
+    seed: opts.seed, rngState: Math.floor(rng() * 2 ** 31), turn: 1, active: first, phase: 'main', attackers: [],
+    sides, log: [`${sides[first].name} go${first === 0 ? '' : 'es'} first.`], result: null,
+  };
+  return state; // the first player skips their first draw
 }
 
-function draw(state: MatchState, side: Side, n: number, events: string[]) {
+// ---------- reading the board ----------
+export function foeOf(side: Side): Side { return (1 - side) as Side; }
+export function round(state: MatchState): number { return Math.ceil(state.turn / 2); }
+
+export function findUnit(state: MatchState, uid: string): Unit | undefined {
+  return state.sides[0].units.find((u) => u.uid === uid) ?? state.sides[1].units.find((u) => u.uid === uid);
+}
+
+export function unitSpecies(u: Unit): SpeciesId { return creatureOf(u.card).species; }
+
+export function unitPower(state: MatchState, u: Unit): number {
+  let p = u.power + u.tempPower;
+  if (u.card.special === 'swarm') {
+    const n = specialMagnitude(u.card);
+    p += n * state.sides[u.owner].units.filter((o) => o.uid !== u.uid && unitSpecies(o) === unitSpecies(u)).length;
+  }
+  if (u.mimic !== null && u.mimic > p) p = u.mimic;
+  return Math.max(0, p);
+}
+
+export function unitDefense(state: MatchState, u: Unit): number {
+  let d = u.defense + u.tempDefense;
+  for (const o of state.sides[u.owner].units) {
+    if (o.uid !== u.uid && o.card.special === 'bodyguard' && unitSpecies(o) !== unitSpecies(u)) d += Math.max(1, specialMagnitude(o.card) - 1);
+  }
+  return Math.max(1, d);
+}
+
+export function canAttackWith(state: MatchState, u: Unit): boolean {
+  return !u.tapped && (!u.sick || u.card.quirk === 'quick') && unitPower(state, u) > 0;
+}
+
+// ---------- mana ----------
+export function availableMana(s: SideState): number {
+  return s.pool + s.lands.filter((l) => !l.tapped).length + s.gadgets.filter((g) => !g.tapped).reduce((n, g) => n + gadgetOf(g.card).makes, 0);
+}
+
+export function canAfford(s: SideState, cost: ManaCost): boolean {
+  const anyUnits = s.pool + s.gadgets.filter((g) => !g.tapped).reduce((n, g) => n + gadgetOf(g.card).makes, 0);
+  const untapped = s.lands.filter((l) => !l.tapped);
+  const match = cost.species ? untapped.filter((l) => l.species === cost.species).length : 0;
+  const fromLands = Math.min(cost.pips, match);
+  const short = cost.pips - fromLands;
+  if (short > anyUnits) return false;
+  return untapped.length - fromLands + (anyUnits - short) >= cost.generic;
+}
+
+function takeAny(s: SideState, n: number) {
+  // Use floating mana first, then gadgets (leftover goes to the pool).
+  const fromPool = Math.min(s.pool, n);
+  s.pool -= fromPool;
+  n -= fromPool;
+  for (const g of s.gadgets) {
+    if (n <= 0) break;
+    if (g.tapped) continue;
+    g.tapped = true;
+    const m = gadgetOf(g.card).makes;
+    const used = Math.min(m, n);
+    n -= used;
+    s.pool += m - used;
+  }
+}
+
+function pay(s: SideState, cost: ManaCost) {
+  let pips = cost.pips;
+  for (const l of s.lands) {
+    if (pips <= 0) break;
+    if (!l.tapped && l.species === cost.species) { l.tapped = true; pips--; }
+  }
+  if (pips > 0) takeAny(s, pips);
+  let g = cost.generic;
+  const fromPool = Math.min(s.pool, g);
+  s.pool -= fromPool;
+  g -= fromPool;
+  // Generic: spend lands of other species first, most plentiful first, so matching lands stay open.
+  const order = s.lands
+    .filter((l) => !l.tapped)
+    .sort((a, b) => {
+      const am = a.species === cost.species ? 1 : 0;
+      const bm = b.species === cost.species ? 1 : 0;
+      if (am !== bm) return am - bm;
+      const ca = s.lands.filter((x) => !x.tapped && x.species === a.species).length;
+      const cb = s.lands.filter((x) => !x.tapped && x.species === b.species).length;
+      return cb - ca;
+    });
+  for (const l of order) {
+    if (g <= 0) break;
+    l.tapped = true;
+    g--;
+  }
+  if (g > 0) takeAny(s, g);
+}
+
+// ---------- targets ----------
+export interface TargetInfo { kind: 'none' | 'enemyMob' | 'ownMob'; valid: string[] }
+
+export function specialTargets(state: MatchState, u: Unit): TargetInfo {
+  const sp = SPECIALS[u.card.special];
+  const n = specialMagnitude(u.card);
+  const foe = state.sides[foeOf(u.owner)].units;
+  const own = state.sides[u.owner].units;
+  if (sp.target === 'enemyMob') {
+    let list = foe;
+    if (sp.id === 'sneeze') list = foe.filter((t) => totalCost(t.card) <= n + 2);
+    if (sp.id === 'squash') list = foe.filter((t) => unitPower(state, t) <= n + 2);
+    if (sp.id === 'stare') list = foe.filter((t) => !t.tapped);
+    return { kind: 'enemyMob', valid: list.map((t) => t.uid) };
+  }
+  if (sp.target === 'ownMob') return { kind: 'ownMob', valid: own.filter((t) => t.uid !== u.uid).map((t) => t.uid) };
+  return { kind: 'none', valid: [] };
+}
+
+export function spellTargets(state: MatchState, side: Side, card: PlayCard): TargetInfo {
+  if (card.type !== 'spell') return { kind: 'none', valid: [] };
+  const t = spellOf(card);
+  if (t.target === 'enemyMob') {
+    let list = state.sides[foeOf(side)].units;
+    if (t.effect === 'tapDown') list = list.filter((u) => !u.tapped);
+    return { kind: 'enemyMob', valid: list.map((u) => u.uid) };
+  }
+  if (t.target === 'ownMob') return { kind: 'ownMob', valid: state.sides[side].units.map((u) => u.uid) };
+  return { kind: 'none', valid: [] };
+}
+
+// ---------- what can be done ----------
+export function canPlayLand(state: MatchState, side: Side, card: PlayCard): boolean {
+  return state.phase === 'main' && state.active === side && card.type === 'land' && !state.sides[side].landPlayed;
+}
+
+export function canCast(state: MatchState, side: Side, card: PlayCard): boolean {
+  if (state.phase !== 'main' || state.active !== side || card.type === 'land') return false;
+  if (!canAfford(state.sides[side], cardCost(card))) return false;
+  if (card.type === 'spell') {
+    const t = spellTargets(state, side, card);
+    if (t.kind !== 'none' && t.valid.length === 0) return false;
+    if (spellOf(card).effect === 'buffWeakest' && state.sides[side].units.length === 0) return false;
+    if (spellOf(card).effect === 'buffAll' && state.sides[side].units.length === 0) return false;
+  }
+  return true;
+}
+
+export function canUseSpecial(state: MatchState, u: Unit): boolean {
+  const sp = SPECIALS[u.card.special];
+  if (sp.passive || u.usedSpecial || state.phase !== 'main' || state.active !== u.owner) return false;
+  if (sp.id === 'mojo' && (u.tapped || u.sick)) return false;
+  if (!canAfford(state.sides[u.owner], { generic: sp.cost, species: null, pips: 0 })) return false;
+  const t = specialTargets(state, u);
+  return t.kind === 'none' || t.valid.length > 0;
+}
+
+// ---------- effects ----------
+function log(state: MatchState, text: string) {
+  state.log.push(text);
+  if (state.log.length > 60) state.log.splice(0, state.log.length - 60);
+}
+
+function drawCards(state: MatchState, side: Side, n: number) {
   const s = state.sides[side];
-  for (let k = 0; k < n; k++) {
+  for (let i = 0; i < n; i++) {
     const c = s.deck.shift();
-    if (!c) return;
-    if (s.hand.length >= HAND_LIMIT) {
-      events.push(`${s.name}'s hand is full, so ${cardName(c)} gets burned.`);
+    if (!c) {
+      s.life -= 2;
+      log(state, `${s.name} reached for a card and found nothing. -2 life.`);
       continue;
     }
+    if (s.hand.length >= HAND_LIMIT) { log(state, `${s.name}'s hand is full, so ${cardName(c)} gets burned.`); continue; }
     s.hand.push(c);
   }
 }
 
-function startTurn(prev: MatchState): MatchState {
-  const state: MatchState = structuredClone(prev);
-  state.turn += 1;
-  const events: string[] = [];
-  if (state.turn > TURNS) return finish(state, events);
-  if (state.turn <= state.maps.length) {
-    const m = state.maps[state.turn - 1];
-    const def = MAP_BY_ID[m.id];
-    events.push(`Map revealed: ${def.name}. ${def.text}${m.id === 'mimiccloset' ? ` (Copying ${MAP_BY_ID[m.effective].name}.)` : ''}`);
-  }
-  for (const side of [0, 1] as Side[]) {
-    draw(state, side, 1, events);
-    const s = state.sides[side];
-    s.mojo = Math.min(state.turn, TURNS) + s.mojoPerm + s.mojoNext;
-    s.mojoNext = 0;
-    for (const m of state.maps) m.firstPlayed[side] = false;
-  }
-  if (state.turn === 5) {
-    const [a, b] = mapsLed(state);
-    const behind: Side | null = a < b ? 0 : b < a ? 1 : null;
-    if (behind !== null) {
-      const rng = nextRng(state);
-      const gift = sponsorGift(rng);
-      const s = state.sides[behind];
-      if (s.hand.length < HAND_LIMIT) s.hand.push(gift);
-      state.crowdFavorite = behind;
-      events.push(`Crowd Favorite! The audience feels bad for ${s.name} and sends a Sponsor Gift: ${cardName(gift)}.`);
+function newUnit(card: MobCard, owner: Side): Unit {
+  const { power, defense } = mobStats(card);
+  return { uid: newId('u'), card, owner, power, defense, damage: 0, tempPower: 0, tempDefense: 0, mimic: null, tapped: false, sick: true, usedSpecial: false, grown: 0 };
+}
+
+function removeUnit(state: MatchState, u: Unit) {
+  const s = state.sides[u.owner];
+  s.units = s.units.filter((x) => x.uid !== u.uid);
+}
+
+/** Remove anything with damage at or above its Defense. Handles Last Words. */
+function checkDeaths(state: MatchState) {
+  for (let guard = 0; guard < 10; guard++) {
+    const dead: Unit[] = [];
+    for (const side of [0, 1] as Side[]) {
+      for (const u of state.sides[side].units) if (u.damage >= unitDefense(state, u)) dead.push(u);
+    }
+    if (!dead.length) break;
+    for (const u of dead) {
+      removeUnit(state, u);
+      log(state, `${creatureOf(u.card).name} is knocked out.`);
+    }
+    for (const u of dead) {
+      if (u.card.special !== 'lastword') continue;
+      const friends = state.sides[u.owner].units;
+      if (!friends.length) continue;
+      const n = specialMagnitude(u.card);
+      const r = nextRng(state);
+      const f = friends[Math.floor(r() * friends.length)];
+      f.power += n;
+      f.defense += n;
+      log(state, `Last Words: ${creatureOf(f.card).name} gets +${n}/+${n}.`);
     }
   }
-  state.lastEvents = events;
-  state.log.push(`— Turn ${state.turn} —`, ...events);
+  checkWinner(state);
+}
+
+function checkWinner(state: MatchState) {
+  const [a, b] = state.sides;
+  if (a.life <= 0 || b.life <= 0) {
+    state.result = { winner: a.life <= 0 && b.life <= 0 ? 'draw' : a.life <= 0 ? 1 : 0 };
+    state.phase = 'over';
+  }
+}
+
+function bounceUnit(state: MatchState, u: Unit) {
+  removeUnit(state, u);
+  const s = state.sides[u.owner];
+  if (s.hand.length < HAND_LIMIT) s.hand.push(u.card);
+  log(state, `${creatureOf(u.card).name} goes back to ${s.name}'s hand.`);
+}
+
+// ---------- actions ----------
+function clone(state: MatchState): MatchState {
+  return structuredClone(state);
+}
+
+export function playLand(prev: MatchState, side: Side, cardId: string): MatchState {
+  const card = prev.sides[side].hand.find((c) => c.id === cardId);
+  if (!card || !canPlayLand(prev, side, card) || card.type !== 'land') return prev;
+  const state = clone(prev);
+  const s = state.sides[side];
+  s.hand = s.hand.filter((c) => c.id !== cardId);
+  s.lands.push({ uid: card.id, species: card.species, tapped: false });
+  s.landPlayed = true;
+  log(state, `${s.name} played ${cardName(card)}.`);
   return state;
 }
 
-function sponsorGift(rng: Rng): ConsumableCard {
-  const options = CONSUMABLES.filter((c) => c.kind !== 'trick');
-  const t = pick(rng, options);
-  return { ...rollConsumable(rng, 1, 2), template: t.id };
-}
-
-// ---------- costs and legality ----------
-export function effectiveCost(state: MatchState, card: Card, mapIndex: number): number {
-  let cost = cardCost(card);
-  if (mapEffect(state, mapIndex) === 'breakroom') cost -= 1;
-  if (card.type === 'mob' && card.quirk === 'earlybird' && state.turn <= 3) cost -= 1;
-  return Math.max(0, cost);
-}
-
-export function canPlay(state: MatchState, side: Side, pending: Play[], cardId: string, mapIndex: number): string | null {
-  if (state.result) return 'The match is over.';
+export function castCard(prev: MatchState, side: Side, cardId: string, target?: string): MatchState {
+  const card = prev.sides[side].hand.find((c) => c.id === cardId);
+  if (!card || !canCast(prev, side, card)) return prev;
+  const tInfo = spellTargets(prev, side, card);
+  if (tInfo.kind !== 'none' && (!target || !tInfo.valid.includes(target))) return prev;
+  const state = clone(prev);
   const s = state.sides[side];
-  const card = s.hand.find((c) => c.id === cardId);
-  if (!card) return 'That card is not in your hand.';
-  if (pending.some((p) => p.cardId === cardId)) return 'Already played.';
-  if (mapEffect(state, mapIndex) === 'escalator' && state.turn > 4) return 'The Escalator to Nowhere is closed after turn 4.';
-  const spent = pending.reduce((sum, p) => {
-    const c = s.hand.find((h) => h.id === p.cardId);
-    return sum + (c ? effectiveCost(state, c, p.map) : 0);
-  }, 0);
-  if (spent + effectiveCost(state, card, mapIndex) > s.mojo) return 'Not enough Mojo.';
-  const map = state.maps[mapIndex];
+  pay(s, cardCost(card));
+  s.hand = s.hand.filter((c) => c.id !== cardId);
   if (card.type === 'mob') {
-    const pendingMobs = pending.filter((p) => p.map === mapIndex && s.hand.find((h) => h.id === p.cardId)?.type === 'mob').length;
-    if (map.units[side].length + pendingMobs >= MAP_SLOTS) return 'That map is full.';
-  } else if (templateOf(card).kind === 'trick') {
-    const pendingTricks = pending.filter((p) => {
-      const c = s.hand.find((h) => h.id === p.cardId);
-      return p.map === mapIndex && c?.type === 'consumable' && templateOf(c).kind === 'trick';
-    }).length;
-    if (map.tricks[side] || pendingTricks) return 'You already have a Trick on that map.';
+    s.units.push(newUnit(card, side));
+    log(state, `${s.name} cast ${cardName(card)}.`);
+  } else if (card.type === 'gadget') {
+    s.gadgets.push({ uid: card.id, card, tapped: card.rarity === 0 });
+    log(state, `${s.name} set out ${cardName(card)}.`);
+  } else if (card.type === 'spell') {
+    const n = spellMagnitude(card);
+    const t = spellOf(card);
+    const tu = target ? findUnit(state, target) : undefined;
+    log(state, `${s.name} used ${t.name}.`);
+    switch (t.effect) {
+      case 'buffOne': if (tu) tu.power += n; break;
+      case 'buffWeakest': {
+        const w = s.units.slice().sort((a, b) => unitPower(state, a) + unitDefense(state, a) - unitPower(state, b) - unitDefense(state, b))[0];
+        if (w) { w.power += n; w.defense += n; }
+        break;
+      }
+      case 'draw': drawCards(state, side, n + 1); break;
+      case 'heal': s.life += n; break;
+      case 'buffAll': s.units.forEach((u) => { u.defense += n; }); break;
+      case 'ritual': s.pool += n + 1; break;
+      case 'pizza': drawCards(state, side, n); drawCards(state, foeOf(side), 1); break;
+      case 'damage': if (tu) tu.damage += n; break;
+      case 'bounce': if (tu) bounceUnit(state, tu); break;
+      case 'tapDown': if (tu) tu.tapped = true; break;
+    }
+    checkDeaths(state);
   }
-  return null;
+  return state;
 }
 
-export function mojoLeft(state: MatchState, side: Side, pending: Play[]): number {
+export function useSpecial(prev: MatchState, uid: string, target?: string): MatchState {
+  const pu = findUnit(prev, uid);
+  if (!pu || !canUseSpecial(prev, pu)) return prev;
+  const tInfo = specialTargets(prev, pu);
+  if (tInfo.kind !== 'none' && (!target || !tInfo.valid.includes(target))) return prev;
+  const state = clone(prev);
+  const u = findUnit(state, uid)!;
+  const side = u.owner;
   const s = state.sides[side];
-  return s.mojo - pending.reduce((sum, p) => {
-    const c = s.hand.find((h) => h.id === p.cardId);
-    return sum + (c ? effectiveCost(state, c, p.map) : 0);
-  }, 0);
-}
-
-// ---------- scoring ----------
-export function unitPower(state: MatchState, mapIndex: number, u: UnitState): number {
-  let p = u.power;
-  const map = state.maps[mapIndex];
-  const c = creatureOf(u.card);
-  if (u.card.ability === 'swarm') {
-    const n = abilityMagnitude(u.card);
-    let same = 0;
-    for (const m of state.maps) for (const o of m.units[u.owner]) if (o.uid !== u.uid && creatureOf(o.card).species === c.species) same++;
-    p += n * same;
-  }
-  if (u.card.quirk === 'homebody' && map.units[u.owner].length === 1) p += 1;
-  if (mapEffect(state, mapIndex) === 'laundromat' && c.species === 'wizard') p *= 2;
-  return Math.max(0, p);
-}
-
-export function mapPower(state: MatchState, mapIndex: number, side: Side): number {
-  return state.maps[mapIndex].units[side].reduce((s, u) => s + unitPower(state, mapIndex, u), 0);
-}
-
-/** Who holds a map: 0, 1 or null for a tie (more cards wins a power tie). */
-export function mapLeader(state: MatchState, i: number): Side | null {
-  const a = mapPower(state, i, 0);
-  const b = mapPower(state, i, 1);
-  if (a > b) return 0;
-  if (b > a) return 1;
-  if (a === 0) return null;
-  const ca = state.maps[i].units[0].length;
-  const cb = state.maps[i].units[1].length;
-  return ca > cb ? 0 : cb > ca ? 1 : null;
-}
-
-export function mapsLed(state: MatchState): [number, number] {
-  const r: [number, number] = [0, 0];
-  state.maps.forEach((_, i) => {
-    const l = mapLeader(state, i);
-    if (l !== null) r[l]++;
-  });
-  return r;
-}
-
-// ---------- resolving a turn ----------
-let uidCounter = 0;
-function mkUnit(card: MobCard, owner: Side, turn: number): UnitState {
-  uidCounter++;
-  return { uid: `u${turn}-${owner}-${uidCounter}-${card.id}`, card, owner, power: mobBasePower(card), turnPlayed: turn, bounce: false, stuck: false };
-}
-
-function otherMapWithRoom(state: MatchState, from: number, side: Side, rng: Rng): number | null {
-  const options = state.maps.map((_, i) => i).filter((i) => i !== from && state.maps[i].units[side].length < MAP_SLOTS);
-  return options.length ? pick(rng, options) : null;
-}
-
-function moveUnit(state: MatchState, u: UnitState, from: number, to: number) {
-  const list = state.maps[from].units[u.owner];
-  const idx = list.findIndex((x) => x.uid === u.uid);
-  if (idx >= 0) list.splice(idx, 1);
-  state.maps[to].units[u.owner].push(u);
-}
-
-function destroyUnit(state: MatchState, u: UnitState, mapIndex: number, rng: Rng, events: string[]) {
-  const list = state.maps[mapIndex].units[u.owner];
-  const idx = list.findIndex((x) => x.uid === u.uid);
-  if (idx < 0) return;
-  list.splice(idx, 1);
-  events.push(`${creatureOf(u.card).name} was destroyed!`);
-  if (u.card.ability === 'lastword') {
-    const allies = state.maps.flatMap((m) => m.units[u.owner]);
-    if (allies.length) {
-      const t = pick(rng, allies);
-      const n = abilityMagnitude(u.card) * 2;
-      t.power += n;
-      events.push(`Last Words: ${creatureOf(t.card).name} gets +${n}.`);
-    }
-  }
-  if (mapEffect(state, mapIndex) === 'lostfound') {
-    const s = state.sides[u.owner];
-    const cheap = s.deck.findIndex((c) => cardCost(c) === 1);
-    if (cheap >= 0 && s.hand.length < HAND_LIMIT) {
-      s.hand.push(s.deck.splice(cheap, 1)[0]);
-      events.push(`Lost and Found returns a 1-cost card to ${s.name}.`);
-    }
-  }
-}
-
-function revealCard(state: MatchState, side: Side, card: Card, mapIndex: number, rng: Rng, events: string[]) {
-  const s = state.sides[side];
-  const foe = (1 - side) as Side;
-  const map = state.maps[mapIndex];
-  const mapName = MAP_BY_ID[map.id].name;
-
-  // Gift shop: first card here each turn gives its owner a random snack.
-  if (mapEffect(state, mapIndex) === 'giftshop' && !map.firstPlayed[side]) {
-    const snacks = CONSUMABLES.filter((c) => c.kind === 'snack');
-    const t = pick(rng, snacks);
-    if (s.hand.length < HAND_LIMIT) {
-      s.hand.push({ ...rollConsumable(rng, 1), template: t.id });
-      events.push(`Gift Shop of Regret hands ${s.name} a ${t.name}.`);
-    }
-  }
-  map.firstPlayed[side] = true;
-
-  // Enemy trick springs on the first card played here.
-  const trick = map.tricks[foe];
-  if (trick) {
-    const t = templateOf(trick.card);
-    const isMobCard = card.type === 'mob';
-    if (t.effect === 'trickBounce') {
-      map.tricks[foe] = null;
-      if (s.hand.length < HAND_LIMIT) s.hand.push(card);
-      events.push(`Trick! ${t.name} sends ${cardName(card)} back to ${s.name}'s hand.`);
-      return;
-    }
-    if (isMobCard) {
-      map.tricks[foe] = null;
-      const unit = mkUnit(card, side, state.turn);
-      if (t.effect === 'trickPeel') {
-        const n = consumableMagnitude(trick.card);
-        unit.power = Math.max(0, unit.power - n);
-        events.push(`Trick! ${cardName(card)} slips on a ${t.name} (-${n}).`);
-        placeUnit(state, unit, mapIndex, rng, events);
-        return;
-      }
-      if (t.effect === 'trickWetFloor') {
-        const to = otherMapWithRoom(state, mapIndex, side, rng);
-        if (to !== null) {
-          events.push(`Trick! ${cardName(card)} slides away to ${MAP_BY_ID[state.maps[to].id].name}.`);
-          placeUnit(state, unit, to, rng, events);
-          return;
-        }
-        events.push(`Trick! ${t.name}, but there's nowhere to slide.`);
-        placeUnit(state, unit, mapIndex, rng, events);
-        return;
-      }
-    }
-  }
-
-  if (card.type === 'mob') {
-    placeUnit(state, mkUnit(card, side, state.turn), mapIndex, rng, events);
-    return;
-  }
-
-  const t = templateOf(card);
-  const n = consumableMagnitude(card);
-  const mine = map.units[side];
-  switch (t.effect) {
-    case 'gearPower': {
-      if (!mine.length) { events.push(`${s.name}'s ${t.name} has nobody to equip at ${mapName}.`); break; }
-      const target = mine.reduce((a, b) => (unitPower(state, mapIndex, b) > unitPower(state, mapIndex, a) ? b : a));
-      target.power += n;
-      events.push(`${creatureOf(target.card).name} equips ${t.name} (+${n}).`);
-      break;
-    }
-    case 'gearWeakest': {
-      if (!mine.length) { events.push(`${s.name}'s ${t.name} has nobody to equip at ${mapName}.`); break; }
-      const target = mine.reduce((a, b) => (unitPower(state, mapIndex, b) < unitPower(state, mapIndex, a) ? b : a));
-      target.power += n * 2;
-      events.push(`${creatureOf(target.card).name} gets a ${t.name} (+${n * 2}).`);
-      break;
-    }
-    case 'snackDraw': draw(state, side, n, events); events.push(`${s.name} eats a ${t.name} and draws ${n}.`); break;
-    case 'snackLocalBuff': mine.forEach((u) => (u.power += n)); events.push(`${s.name}'s Mobs at ${mapName} ${t.name.toLowerCase()} (+${n}).`); break;
-    case 'snackGlobalBuff': state.maps.forEach((m) => m.units[side].forEach((u) => (u.power += n))); events.push(`${s.name}'s whole team enjoys a ${t.name} (+${n}).`); break;
-    case 'snackMojo': s.mojoNext += n; events.push(`${s.name} chugs a ${t.name}: +${n} Mojo next turn.`); break;
-    case 'snackPizza': draw(state, side, n, events); draw(state, foe, 1, events); events.push(`${t.name}! ${s.name} draws ${n}, ${state.sides[foe].name} draws 1.`); break;
-    default:
-      map.tricks[side] = { card, owner: side };
-      events.push(`${s.name} sets a face-down Trick at ${mapName}.`);
-  }
-}
-
-function placeUnit(state: MatchState, unit: UnitState, mapIndex: number, rng: Rng, events: string[]) {
-  const side = unit.owner;
-  const foe = (1 - side) as Side;
-  const map = state.maps[mapIndex];
-  if (map.units[side].length >= MAP_SLOTS) {
-    const to = otherMapWithRoom(state, mapIndex, side, rng);
-    if (to === null) { events.push(`${creatureOf(unit.card).name} found no room and wandered off.`); return; }
-    mapIndex = to;
-  }
-  const target = state.maps[mapIndex];
-  const name = creatureOf(unit.card).name;
-  const eff = mapEffect(state, mapIndex);
-  if (unit.card.quirk === 'closer' && state.turn >= 7) unit.power += 2;
-  if (unit.card.quirk === 'breakroom' && eff === 'breakroom') unit.power += 2;
-  const starers = target.units[foe].filter((u) => u.card.ability === 'stare').length;
-  if (starers) { unit.power = Math.max(0, unit.power - starers); unit.stuck = true; events.push(`${name} gets stared at (-${starers}).`); }
-  if (eff === 'bouncy') unit.bounce = true;
-  target.units[side].push(unit);
-  events.push(`${state.sides[side].name} plays ${name} at ${MAP_BY_ID[target.id].name}.`);
-
-  const n = abilityMagnitude(unit.card);
-  const enemies = target.units[foe];
-  switch (unit.card.ability) {
-    case 'rally': target.units[side].forEach((u) => { if (u.uid !== unit.uid) u.power += n; }); if (target.units[side].length > 1) events.push(`Team Huddle: allies here +${n}.`); break;
-    case 'heckle': enemies.forEach((u) => (u.power = Math.max(0, u.power - n))); if (enemies.length) events.push(`Heckle: enemies here -${n}.`); break;
-    case 'draw': draw(state, side, 1, events); break;
-    case 'mojo': state.sides[side].mojoNext += 1; break;
-    case 'sneeze': {
-      const movable = enemies.filter((u) => !u.stuck);
-      if (movable.length) {
-        const victim = pick(rng, movable);
-        const to = otherMapWithRoom(state, mapIndex, foe, rng);
-        if (to !== null) { moveUnit(state, victim, mapIndex, to); events.push(`ACHOO! ${creatureOf(victim.card).name} is blown to ${MAP_BY_ID[state.maps[to].id].name}.`); }
-      }
-      break;
-    }
-    case 'leech': {
-      let stolen = 0;
-      enemies.forEach((u) => { if (u.power > 0) { u.power -= 1; stolen++; } });
-      unit.power += stolen;
-      if (stolen) events.push(`${name} borrows ${stolen} Power. Forever.`);
-      break;
-    }
-    case 'mimic': {
-      if (enemies.length) {
-        const best = Math.max(...enemies.map((u) => unitPower(state, mapIndex, u)));
-        if (best > unit.power) { unit.power = best; events.push(`${name} copies ${best} Power.`); }
-      }
-      break;
-    }
-    case 'squash': {
-      if (enemies.length) {
-        const weakest = enemies.reduce((a, b) => (unitPower(state, mapIndex, b) < unitPower(state, mapIndex, a) ? b : a));
-        destroyUnit(state, weakest, mapIndex, rng, events);
-      }
-      break;
-    }
+  const foe = state.sides[foeOf(side)];
+  const sp = SPECIALS[u.card.special];
+  const n = specialMagnitude(u.card);
+  pay(s, { generic: sp.cost, species: null, pips: 0 });
+  u.usedSpecial = true;
+  const tu = target ? findUnit(state, target) : undefined;
+  log(state, `${creatureOf(u.card).name} used ${sp.name}${tu ? ` on ${creatureOf(tu.card).name}` : ''}.`);
+  switch (sp.id) {
+    case 'rally': s.units.forEach((o) => { if (o.uid !== u.uid) o.tempPower += n; }); break;
+    case 'heckle': if (tu) tu.tempPower -= n + 1; break;
+    case 'draw': drawCards(state, side, 1); break;
+    case 'mojo': u.tapped = true; s.pool += 1; break;
+    case 'sneeze': if (tu) bounceUnit(state, tu); break;
+    case 'leech': if (tu) { tu.power = Math.max(0, tu.power - 1); u.power += 1; } break;
+    case 'mimic': if (tu) u.mimic = unitPower(state, tu); break;
+    case 'squash': if (tu) { removeUnit(state, tu); log(state, `${creatureOf(tu.card).name} got squashed.`); } break;
     case 'tax': {
-      const h = state.sides[foe].hand;
-      if (h.length) { const i = Math.floor(rng() * h.length); const [c] = h.splice(i, 1); events.push(`Audit! ${state.sides[foe].name} discards ${cardName(c)}.`); }
+      if (foe.hand.length) {
+        const r = nextRng(state);
+        const i = Math.floor(r() * foe.hand.length);
+        log(state, `${foe.name} discarded ${cardName(foe.hand[i])}.`);
+        foe.hand.splice(i, 1);
+      }
       break;
     }
+    case 'stare': if (tu) tu.tapped = true; break;
+    case 'hype': if (tu) { tu.tempPower += n; tu.tempDefense += n; } break;
+    case 'zap': if (tu) tu.damage += n + 1; break;
+    case 'bonk': foe.life -= n; break;
     default: break;
   }
-  void ABILITIES;
-}
-
-function endOfTurn(state: MatchState, rng: Rng, events: string[]) {
-  state.maps.forEach((m, i) => {
-    const eff = mapEffect(state, i);
-    for (const side of [0, 1] as Side[]) {
-      for (const u of m.units[side].slice()) {
-        if (u.card.ability === 'grow') u.power += abilityMagnitude(u.card);
-        if (eff === 'slimespa') u.power += 1;
-        if (eff === 'lava') u.power = Math.max(0, u.power - 1);
-      }
-    }
-  });
-  // Bouncy castle: units played there this turn bounce away.
-  state.maps.forEach((m, i) => {
-    for (const side of [0, 1] as Side[]) {
-      for (const u of m.units[side].slice()) {
-        if (!u.bounce) continue;
-        u.bounce = false;
-        if (u.stuck) continue;
-        const to = otherMapWithRoom(state, i, side, rng);
-        if (to !== null) { moveUnit(state, u, i, to); events.push(`Boing! ${creatureOf(u.card).name} bounces to ${MAP_BY_ID[state.maps[to].id].name}.`); }
-      }
-    }
-  });
-  state.maps.forEach((m, i) => {
-    const eff = mapEffect(state, i);
-    if (eff === 'audience' && state.turn === 5) {
-      const l = mapLeader(state, i);
-      if (l !== null) { state.sides[l].mojoPerm += 1; events.push(`The Audience Pit loves ${state.sides[l].name}: +1 Mojo every turn.`); }
-    }
-    if (eff === 'parking' && state.turn === 6) {
-      const a = m.units[0].length ? m.units[0].reduce((x, y) => (y.power > x.power ? y : x)) : null;
-      const b = m.units[1].length ? m.units[1].reduce((x, y) => (y.power > x.power ? y : x)) : null;
-      if (a && b) { const t = a.power; a.power = b.power; b.power = t; events.push('Alien Parking Lot: the two strongest Mobs swap Power!'); }
-    }
-  });
-}
-
-function finish(state: MatchState, events: string[]): MatchState {
-  const led = mapsLed(state);
-  let winner: Side | 'draw';
-  if (led[0] > led[1]) winner = 0;
-  else if (led[1] > led[0]) winner = 1;
-  else {
-    const total = (s: Side) => state.maps.reduce((sum, _, i) => sum + mapPower(state, i, s), 0);
-    const a = total(0), b = total(1);
-    winner = a > b ? 0 : b > a ? 1 : 'draw';
-  }
-  state.turn = TURNS + 1;
-  state.result = { winner, maps: led };
-  events.push(winner === 'draw' ? "It's a draw!" : `${state.sides[winner].name} wins!`);
-  state.lastEvents = events;
-  state.log.push(...events);
+  checkDeaths(state);
   return state;
 }
 
-/** Resolve a turn. Both sides' plays reveal; the side leading on maps reveals first. */
-export function resolveTurn(prev: MatchState, plays: [Play[], Play[]]): MatchState {
-  if (prev.result) return prev;
-  const state: MatchState = structuredClone(prev);
-  const rng = nextRng(state);
-  const events: string[] = [];
-  const [a, b] = mapsLed(state);
-  const first: Side = a > b ? 0 : b > a ? 1 : rng() < 0.5 ? 0 : 1;
-  const order: Side[] = [first, (1 - first) as Side];
+/** Declare attackers. The defender then picks blocks with resolveCombat. */
+export function declareAttack(prev: MatchState, side: Side, uids: string[]): MatchState {
+  if (prev.phase !== 'main' || prev.active !== side || prev.sides[side].attacked) return prev;
+  const valid = uids.filter((id) => { const u = findUnit(prev, id); return u && u.owner === side && canAttackWith(prev, u); });
+  if (!valid.length) return prev;
+  const state = clone(prev);
+  state.sides[side].attacked = true;
+  valid.forEach((id) => { findUnit(state, id)!.tapped = true; });
+  state.attackers = valid;
+  state.phase = 'block';
+  log(state, `${state.sides[side].name} attack${side === 0 ? '' : 's'} with ${valid.map((id) => creatureOf(findUnit(state, id)!.card).name).join(', ')}.`);
+  return state;
+}
 
-  // Lock in legal plays and pay for them before anything reveals.
-  const locked: [Array<{ card: Card; map: number }>, Array<{ card: Card; map: number }>] = [[], []];
+export function canBlockWith(state: MatchState, u: Unit): boolean {
+  return state.phase === 'block' && u.owner !== state.active && !u.tapped;
+}
+
+/** blocks: attacker uid -> blocker uid. Each blocker can block one attacker. */
+export function resolveCombat(prev: MatchState, blocks: Record<string, string>): MatchState {
+  if (prev.phase !== 'block') return prev;
+  const state = clone(prev);
+  const atkSide = state.active;
+  const defSide = foeOf(atkSide);
+  const used = new Set<string>();
+  const pairs: [Unit, Unit | null][] = [];
+  for (const aid of state.attackers) {
+    const a = findUnit(state, aid);
+    if (!a) continue;
+    const bid = blocks[aid];
+    const b = bid && !used.has(bid) ? findUnit(state, bid) : undefined;
+    if (b && b.owner === defSide && !b.tapped) { used.add(bid); pairs.push([a, b]); } else pairs.push([a, null]);
+  }
+  // Work out all damage first so it happens at the same time.
+  let toFace = 0;
+  let heal = 0;
+  const dmg: [Unit, number][] = [];
+  for (const [a, b] of pairs) {
+    const ap = unitPower(state, a);
+    if (b) {
+      dmg.push([b, ap], [a, unitPower(state, b)]);
+      log(state, `${creatureOf(b.card).name} blocks ${creatureOf(a.card).name}.`);
+    } else {
+      toFace += ap;
+      if (a.card.quirk === 'snacker' && ap > 0) heal++;
+    }
+  }
+  dmg.forEach(([u, d]) => { u.damage += d; });
+  if (toFace > 0) {
+    state.sides[defSide].life -= toFace;
+    log(state, `${state.sides[defSide].name} take${defSide === 0 ? '' : 's'} ${toFace} damage.`);
+  }
+  state.sides[atkSide].life += heal;
+  state.attackers = [];
+  state.phase = 'main';
+  checkDeaths(state);
+  return state;
+}
+
+export function endTurn(prev: MatchState): MatchState {
+  if (prev.phase !== 'main') return prev;
+  const state = clone(prev);
+  const me = state.sides[state.active];
+  // Glow Up
+  for (const u of me.units) {
+    if (u.card.special === 'grow' && u.grown < specialMagnitude(u.card) * 2) { u.power++; u.defense++; u.grown++; }
+  }
   for (const side of [0, 1] as Side[]) {
-    const ok: Play[] = [];
-    for (const p of plays[side]) {
-      if (canPlay(state, side, ok, p.cardId, p.map) === null) ok.push(p);
-    }
-    const s = state.sides[side];
-    for (const p of ok) {
-      const idx = s.hand.findIndex((c) => c.id === p.cardId);
-      const [card] = s.hand.splice(idx, 1);
-      locked[side].push({ card, map: p.map });
-    }
+    for (const u of state.sides[side].units) { u.damage = 0; u.tempPower = 0; u.tempDefense = 0; u.mimic = null; }
   }
-  for (const side of order) {
-    for (const { card, map } of locked[side]) revealCard(state, side, card, map, rng, events);
+  me.pool = 0;
+  // Next turn
+  state.turn += 1;
+  state.active = foeOf(state.active);
+  const s = state.sides[state.active];
+  s.landPlayed = false;
+  s.attacked = false;
+  s.pool = 0;
+  s.lands.forEach((l) => { l.tapped = false; });
+  s.gadgets.forEach((g) => { g.tapped = false; });
+  s.units.forEach((u) => { u.tapped = false; u.sick = false; u.usedSpecial = false; });
+  drawCards(state, state.active, 1);
+  if (round(state) >= SUDDEN_DEATH_ROUND) {
+    s.life -= 2;
+    log(state, `Overtime! The audience is bored. ${s.name} lose${state.active === 0 ? '' : 's'} 2 life.`);
   }
-  endOfTurn(state, rng, events);
-  state.log.push(...events);
-  if (state.turn >= TURNS) return finish(state, events);
-  const next = startTurn(state);
-  next.lastEvents = [...events, ...next.lastEvents];
-  return next;
-}
-
-export function retreat(prev: MatchState, side: Side): MatchState {
-  const state: MatchState = structuredClone(prev);
-  const winner = (1 - side) as Side;
-  state.result = { winner, maps: mapsLed(state), retreated: side };
-  state.turn = TURNS + 1;
-  state.log.push(`${state.sides[side].name} retreated.`);
+  checkWinner(state);
   return state;
 }
 
-/** Hide opponent cards on the Confessional map until turn 8. */
-export function isHiddenFrom(state: MatchState, mapIndex: number, viewer: Side, owner: Side): boolean {
-  return owner !== viewer && mapEffect(state, mapIndex) === 'confessional' && state.turn < TURNS && !state.result;
+export function concede(prev: MatchState, side: Side): MatchState {
+  const state = clone(prev);
+  state.result = { winner: foeOf(side) };
+  state.phase = 'over';
+  log(state, `${state.sides[side].name} walked off the stage.`);
+  return state;
 }
+
+export { SPECIES_LIST };
