@@ -5,6 +5,7 @@ import { Deck, autoFill, deckCards, deleteDeck, saveDeck } from '../game/player'
 import { newId } from '../game/rng';
 import { CardView } from './CardView';
 import { useStore } from './store';
+import { Icon } from './Icon';
 
 const MAX_DECKS = 5;
 
@@ -24,7 +25,7 @@ export function Decks() {
           const active = d.id === player.activeDeck;
           return (
             <div key={d.id} className={`row deck-row ${active ? 'active' : ''}`}>
-              <span className="row-emoji">{active ? '⭐' : '🃏'}</span>
+              <span className="row-emoji">{active ? <Icon name="icon-star" emoji="⭐" size={36} /> : <Icon name="tab-decks" emoji="🃏" size={36} />}</span>
               <div className="row-main" onClick={() => setEditing(d)}>
                 <div className="row-name">{d.name}</div>
                 <div className={`row-detail ${problems.length ? 'warn' : ''}`}>{problems.length ? problems[0] : `${cards.length} cards · ready`}</div>

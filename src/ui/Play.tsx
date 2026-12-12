@@ -6,6 +6,7 @@ import { activeDeck, deckCards } from '../game/player';
 import jokes from '../content/jokes.json';
 import { MatchView } from './MatchView';
 import { currentTutorialStep } from './Tutorial';
+import { Icon, uiImage } from './Icon';
 import { useStore } from './store';
 
 export interface MatchSetup {
@@ -61,9 +62,10 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
           const done = ci < prog.chapter;
           return (
             <div key={ch.id} className={`chapter ${unlocked ? '' : 'locked'}`}>
+              {uiImage(`chapter-${ch.id}`) && <img className="chapter-banner" src={uiImage(`chapter-${ch.id}`)!} alt="" />}
               <div className="chapter-head">
                 <div>
-                  <div className="row-name">{unlocked ? ch.name : `🔒 ${ch.name}`}</div>
+                  <div className="row-name">{!unlocked && <Icon name="icon-lock" emoji="🔒" size={18} />} {ch.name}</div>
                   <div className="row-detail">{ch.blurb}</div>
                 </div>
                 {done && <span className="badge good">Cleared</span>}
@@ -76,7 +78,7 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
                     return (
                       <button key={b} className={`battle ${beaten ? 'beaten' : ''} ${current ? 'current' : ''} ${bi === 5 ? 'boss' : ''}`} disabled={!beaten && !current}
                         onClick={() => start('story', chapterBotLevel(ch, bi), ci, bi)}>
-                        <span>{bi === 5 ? '👑' : beaten ? '✅' : current ? '⚔️' : '·'}</span>
+                        <span>{bi === 5 ? <Icon name="icon-crown" emoji="👑" size={22} /> : beaten ? <Icon name="icon-check" emoji="✅" size={22} /> : current ? <Icon name="icon-battle" emoji="⚔️" size={22} /> : '·'}</span>
                         <small>{b}</small>
                       </button>
                     );
@@ -98,7 +100,7 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
 
       <h3 className="section-title">PvP</h3>
       <div className="pvp-soon">
-        <div className="pvp-emoji">🥊</div>
+        <div className="pvp-emoji"><Icon name="icon-pvp" emoji="🥊" size={56} /></div>
         <div>{jokes.pvpComingSoon}</div>
       </div>
       {problems.length > 0 && <p className="warn">Your active deck isn't ready: {problems[0]}</p>}

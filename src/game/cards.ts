@@ -152,7 +152,7 @@ export function cardFlavor(card: Card): string {
 }
 
 export function artKey(card: Card): string | null {
-  return card.type === 'mob' ? card.creature : null;
+  return card.type === 'mob' ? card.creature : card.template;
 }
 
 // ---- Upgrades, recycling, merging ----

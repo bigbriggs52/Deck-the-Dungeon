@@ -4,6 +4,10 @@ import { Card } from '../game/cards';
 import { PITY_SPINS, SLOT_SYMBOLS, SlotSymbol, SpinPrize, luck, spin, spinCost } from '../game/player';
 import { CardView } from './CardView';
 import { fmt, useStore } from './store';
+import { Icon } from './Icon';
+
+const SYMBOL_ICON: Record<SlotSymbol, string> = { pack: 'icon-pack', gem: 'slot-gem', dust: 'slot-dust', coin: 'icon-coin', spin: 'slot-spin', skull: 'slot-skull' };
+const Sym = ({ s, size = 22 }: { s: SlotSymbol; size?: number }) => <Icon name={SYMBOL_ICON[s]} emoji={SLOT_SYMBOLS[s].emoji} size={size} />;
 
 const ALL: SlotSymbol[] = ['pack', 'gem', 'dust', 'coin', 'spin', 'skull'];
 
@@ -48,12 +52,12 @@ export function Slots() {
       <div className="slot-machine">
         <div className="slot-title">LOOT SLOT</div>
         <div className="slot-reels">
-          {reels.map((s, i) => <div key={i} className={`reel ${spinning ? 'spinning' : ''}`}>{SLOT_SYMBOLS[s].emoji}</div>)}
+          {reels.map((s, i) => <div key={i} className={`reel ${spinning ? 'spinning' : ''}`}><Sym s={s} size={68} /></div>)}
         </div>
         <div className="slot-prize">{prize ? prize.label : spinning ? 'Spinning…' : 'Match symbols to win packs, dust and coins.'}</div>
         {prize && prizeDetail(prize)}
         <button data-tut="spin" className="btn big spin-btn" disabled={!canSpin} onClick={doSpin}>
-          {player.freeSpins > 0 ? `FREE SPIN (${player.freeSpins})` : `SPIN · 🪙 ${fmt(spinCost(player))}`}
+          {player.freeSpins > 0 ? `FREE SPIN (${player.freeSpins})` : <>SPIN · <Icon name="icon-coin" emoji="🪙" size={20} /> {fmt(spinCost(player))}</>}
         </button>
         <div className="pity">
           <div className="pity-label">Pity meter: Epic pack in {PITY_SPINS - pity} spins</div>
@@ -64,19 +68,19 @@ export function Slots() {
 
       <h3 className="section-title">Prize table</h3>
       <div className="prize-table">
-        <div>📦📦📦</div><div>Two packs</div>
-        <div>📦📦</div><div>One pack</div>
-        <div>💎💎💎</div><div>Epic pack</div>
-        <div>💎💎</div><div>Pack + dust</div>
-        <div>✨✨✨</div><div>Dust storm</div>
-        <div>🪙🪙🪙</div><div>10× coin jackpot</div>
-        <div>🎰🎰🎰</div><div>5 free spins</div>
+        <div><Sym s="pack" /><Sym s="pack" /><Sym s="pack" /></div><div>Two packs</div>
+        <div><Sym s="pack" /><Sym s="pack" /></div><div>One pack</div>
+        <div><Sym s="gem" /><Sym s="gem" /><Sym s="gem" /></div><div>Epic pack</div>
+        <div><Sym s="gem" /><Sym s="gem" /></div><div>Pack + dust</div>
+        <div><Sym s="dust" /><Sym s="dust" /><Sym s="dust" /></div><div>Dust storm</div>
+        <div><Sym s="coin" /><Sym s="coin" /><Sym s="coin" /></div><div>10× coin jackpot</div>
+        <div><Sym s="spin" /><Sym s="spin" /><Sym s="spin" /></div><div>5 free spins</div>
       </div>
 
       {queuedPacks.length > 0 && !openPack && (
         <div className="modal-bg">
           <div className="modal center">
-            <div className="pack-icon">📦</div>
+            <div className="pack-icon"><Icon name="icon-pack" emoji="📦" size={96} /></div>
             <h2>{queuedPacks.length > 1 ? `${queuedPacks.length} packs!` : 'You won a pack!'}</h2>
             <button className="btn big" onClick={() => { setOpenPack(queuedPacks[0]); setQueuedPacks((q) => q.slice(1)); }}>Open it</button>
           </div>

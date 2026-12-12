@@ -12,6 +12,7 @@ import { Art, CardView } from './CardView';
 import type { MatchSetup } from './Play';
 import { useStore } from './store';
 import { MATCH_COACH } from './Tutorial';
+import { Icon, uiImage } from './Icon';
 
 export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => void }) {
   const { player, update, toast } = useStore();
@@ -80,7 +81,7 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
         <div className="turn">Turn {Math.min(state.turn, TURNS)}/{TURNS}</div>
       </div>
       <div className="opp-bar">
-        <span>🤖 {state.sides[1].name}</span>
+        <span>{state.sides[1].name}</span>
         <span className="muted small">🂠 {state.sides[1].hand.length} in hand</span>
       </div>
 
@@ -100,7 +101,7 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
                 {Array.from({ length: 4 }).map((_, k) => {
                   const u = m.units[1][k];
                   if (!u) return <div key={k} className="slot" />;
-                  if (hidden) return <div key={k} className="slot unit facedown">🎥</div>;
+                  if (hidden) return <div key={k} className="slot unit facedown"><Icon name="icon-hidden" emoji="🎥" size={30} /></div>;
                   return (
                     <div key={k} className="slot unit" onClick={(e) => { e.stopPropagation(); setInspect(u.card); }}>
                       <Art card={u.card} /><span className="unit-pow">{unitPower(state, i, u)}</span>
@@ -108,12 +109,12 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
                   );
                 })}
               </div>
-              <div className={`map-tile ${revealed ? '' : 'unrevealed'} ${leader === 0 ? 'lead-me' : leader === 1 ? 'lead-them' : ''}`}>
+              <div className={`map-tile ${revealed ? '' : 'unrevealed'} ${revealed && uiImage(`map-${m.id}`) ? 'has-art' : ''} ${leader === 0 ? 'lead-me' : leader === 1 ? 'lead-them' : ''}`} style={revealed && uiImage(`map-${m.id}`) ? { backgroundImage: `url(${uiImage(`map-${m.id}`)})` } : undefined}>
                 <div className="map-pow them">{theirPow}</div>
-                <div className="map-name">{revealed ? `${def.emoji} ${def.name}` : `❓ Reveals turn ${i + 1}`}</div>
+                <div className="map-name">{revealed ? def.name : `Reveals turn ${i + 1}`}</div>
                 {revealed && <div className="map-text">{m.id === 'mimiccloset' ? `Copying: ${MAP_BY_ID[m.effective].text}` : def.text}</div>}
-                {m.tricks[0] && <div className="trick-flag">🪤 your Trick</div>}
-                {m.tricks[1] && <div className="trick-flag them">🪤 enemy Trick</div>}
+                {m.tricks[0] && <div className="trick-flag"><Icon name="icon-trick" emoji="🪤" size={14} /> your Trick</div>}
+                {m.tricks[1] && <div className="trick-flag them"><Icon name="icon-trick" emoji="🪤" size={14} /> enemy Trick</div>}
                 <div className="map-pow me">{myPow}</div>
               </div>
               <div className="slots mine">
@@ -144,7 +145,7 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
       </div>
 
       <div className="hand-bar">
-        <div className="mojo">⚡ {mojo}<small>Mojo</small></div>
+        <div className="mojo">{uiImage('icon-mojo') && <img className="mojo-img" src={uiImage('icon-mojo')!} alt="" />}<span className="mojo-num">{mojo}</span><small>Mojo</small></div>
         <div className="hand">
           {hand.filter((c) => !pendingIds.has(c.id)).map((c) => {
             const cheapest = Math.min(...state.maps.map((_, i) => effectiveCost(state, c, i)));
@@ -193,15 +194,15 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
       {reward && (
         <div className="modal-bg">
           <div className="modal center result">
-            <div className="result-emoji">{reward.outcome === 'win' ? '🏆' : reward.outcome === 'draw' ? '🤝' : '💀'}</div>
+            <div className="result-emoji">{reward.outcome === 'win' ? <Icon name="icon-trophy" emoji="🏆" size={96} /> : reward.outcome === 'draw' ? <Icon name="icon-draw" emoji="🤝" size={96} /> : <Icon name="icon-defeat" emoji="💀" size={96} />}</div>
             <h2>{reward.outcome === 'win' ? 'Victory!' : reward.outcome === 'draw' ? 'Draw!' : reward.outcome === 'retreat' ? 'Retreated' : 'Defeat'}</h2>
             <p className="muted">{reward.line}</p>
             {state.result && <p>Maps: {state.result.maps[0]} – {state.result.maps[1]}</p>}
             <div className="reward-list">
-              <span>🪙 +{reward.r.coins}</span>
-              <span>⭐ +{reward.r.xp} XP</span>
-              {reward.r.freeSpins > 0 && <span>🎰 +{reward.r.freeSpins} free spin</span>}
-              {reward.r.packs.length > 0 && <span>📦 Epic pack added to your collection</span>}
+              <span><Icon name="icon-coin" emoji="🪙" /> +{reward.r.coins}</span>
+              <span><Icon name="icon-xp" emoji="⭐" /> +{reward.r.xp} XP</span>
+              {reward.r.freeSpins > 0 && <span><Icon name="icon-free-spin" emoji="🎰" /> +{reward.r.freeSpins} free spin</span>}
+              {reward.r.packs.length > 0 && <span><Icon name="icon-pack" emoji="📦" /> Epic pack added to your collection</span>}
             </div>
             {reward.r.note.map((n) => <p key={n} className="good">{n}</p>)}
             <button className="btn big" onClick={onExit}>Continue</button>

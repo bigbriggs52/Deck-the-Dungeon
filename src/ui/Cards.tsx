@@ -5,6 +5,7 @@ import { mergeCards, recycleCards, upgradeCard } from '../game/player';
 import { CardView } from './CardView';
 import { PackOpening } from './Slots';
 import { fmt, useStore } from './store';
+import { Icon } from './Icon';
 
 type Mode = 'browse' | 'merge' | 'recycle';
 
@@ -77,7 +78,7 @@ export function Cards() {
   return (
     <div className="screen cards">
       <div className="dust-bar">
-        {SPECIES_LIST.map((s) => <span key={s} className="dust-chip" style={{ borderColor: SPECIES[s].color }} title={`${SPECIES[s].name} Dust`}>{SPECIES[s].emoji} {fmt(player.dust[s])}</span>)}
+        {SPECIES_LIST.map((s) => <span key={s} className="dust-chip" style={{ borderColor: SPECIES[s].color }} title={`${SPECIES[s].name} Dust`}><Icon name={`species-${s}`} emoji={SPECIES[s].emoji} size={16} /> {fmt(player.dust[s])}</span>)}
       </div>
       <div className="mode-tabs">
         {(['browse', 'merge', 'recycle'] as Mode[]).map((m) => (
@@ -89,8 +90,8 @@ export function Cards() {
       <div className="filters">
         <select value={species} onChange={(e) => setSpecies(e.target.value as SpeciesId)}>
           <option value="all">All species</option>
-          {SPECIES_LIST.map((s) => <option key={s} value={s}>{SPECIES[s].emoji} {SPECIES[s].name}</option>)}
-          <option value="stuff">🎒 Consumables</option>
+          {SPECIES_LIST.map((s) => <option key={s} value={s}>{SPECIES[s].name}</option>)}
+          <option value="stuff">Consumables</option>
         </select>
         <select value={rarity} onChange={(e) => setRarity(e.target.value === 'all' ? 'all' : Number(e.target.value))}>
           <option value="all">All rarities</option>
@@ -120,7 +121,7 @@ export function Cards() {
       )}
       <div className="card-grid">
         {list.map((c) => (
-          <CardView key={c.id} card={c} size="sm" onClick={() => toggle(c)} selected={selected.includes(c.id)} badge={inDeck.has(c.id) ? '🃏' : undefined} />
+          <CardView key={c.id} card={c} size="sm" onClick={() => toggle(c)} selected={selected.includes(c.id)} badge={inDeck.has(c.id) ? 'deck' : undefined} />
         ))}
         {!list.length && <p className="muted">No cards here yet. Spin the Loot Slot!</p>}
       </div>
@@ -158,7 +159,7 @@ function CardDetail({ card, inDeck, onClose, onUpgrade, onRecycle, dust }: { car
           {mob && (
             mob.level >= MAX_CARD_LEVEL
               ? <button className="btn" disabled>Max level</button>
-              : <button className="btn" disabled={dust < cost} onClick={onUpgrade}>Level up · {SPECIES[creatureOf(mob).species].emoji} {fmt(cost)} dust (have {fmt(dust)})</button>
+              : <button className="btn" disabled={dust < cost} onClick={onUpgrade}>Level up · <Icon name={`species-${creatureOf(mob).species}`} emoji={SPECIES[creatureOf(mob).species].emoji} size={16} /> {fmt(cost)} dust (have {fmt(dust)})</button>
           )}
           {!confirm
             ? <button className="btn ghost" onClick={() => setConfirm(true)}>Recycle for {recycleValue(card)} {card.type === 'mob' ? 'dust' : 'coins'}</button>

@@ -3,6 +3,7 @@ import { MANAGERS } from '../game/data';
 import { buyManager, buyTapUpgrade, coinsPerTap, idleRate, managerCost, tap, tapUpgradeCost } from '../game/player';
 import jokes from '../content/jokes.json';
 import { fmt, useStore } from './store';
+import { Icon } from './Icon';
 
 interface Pop { id: number; x: number; y: number; text: string }
 
@@ -30,7 +31,7 @@ export function Home() {
         <div className="tapper-title">Fan Mail Desk</div>
         <div className="tapper-sub">{fmt(coinsPerTap(player))} per tap · {fmt(idleRate(player))}/sec from managers</div>
         <div data-tut="tap" className={`tap-zone ${squish ? 'squish' : ''}`} onPointerDown={onTap}>
-          <div className="tap-mail">📬</div>
+          <div className="tap-mail"><Icon name="icon-tap" emoji="📬" size={150} /></div>
           <div className="tap-hint">TAP!</div>
           {pops.map((p) => <span key={p.id} className="pop" style={{ left: p.x, top: p.y }}>{p.text}</span>)}
         </div>
@@ -39,7 +40,7 @@ export function Home() {
       <h3 className="section-title">Upgrades</h3>
       <div className="list">
         <UpgradeRow
-          emoji="📣" name="Louder Fans" detail={`Level ${player.tapLevel} · ${fmt(coinsPerTap(player))}/tap now · next level +${fmt(1 + Math.floor(player.level / 10))}/tap`}
+          emoji="📣" icon="icon-megaphone" name="Louder Fans" detail={`Level ${player.tapLevel} · ${fmt(coinsPerTap(player))}/tap now · next level +${fmt(1 + Math.floor(player.level / 10))}/tap`}
           cost={tapUpgradeCost(player)} coins={player.coins}
           onBuy={() => update((p) => { const r = buyTapUpgrade(p); if (!r) return p; levelUpToast(r.levelsGained); return r.state; })}
         />
@@ -51,7 +52,7 @@ export function Home() {
           const owned = player.managers[m.id] ?? 0;
           const prevOwned = i === 0 || (player.managers[MANAGERS[i - 1].id] ?? 0) > 0;
           if (!prevOwned && owned === 0) {
-            return <div key={m.id} className="row locked"><span className="row-emoji">🔒</span><div className="row-main"><div className="row-name">???</div><div className="row-detail">Hire the manager above to unlock</div></div></div>;
+            return <div key={m.id} className="row locked"><span className="row-emoji"><Icon name="icon-lock" emoji="🔒" size={36} /></span><div className="row-main"><div className="row-name">???</div><div className="row-detail">Hire the manager above to unlock</div></div></div>;
           }
           return (
             <UpgradeRow
@@ -68,16 +69,16 @@ export function Home() {
   );
 }
 
-function UpgradeRow({ emoji, img, name, detail, cost, coins, onBuy, tut }: { emoji: string; img?: string; name: string; detail: string; cost: number; coins: number; onBuy: () => void; tut?: string }) {
+function UpgradeRow({ emoji, icon, img, name, detail, cost, coins, onBuy, tut }: { emoji: string; icon?: string; img?: string; name: string; detail: string; cost: number; coins: number; onBuy: () => void; tut?: string }) {
   const [imgOk, setImgOk] = useState(true);
   return (
     <div className="row">
-      {img && imgOk ? <img className="row-img" src={`art/${img}.webp`} alt="" onError={() => setImgOk(false)} /> : <span className="row-emoji">{emoji}</span>}
+      {img && imgOk ? <img className="row-img" src={`art/${img}.webp`} alt="" onError={() => setImgOk(false)} /> : <span className="row-emoji">{icon ? <Icon name={icon} emoji={emoji} size={36} /> : emoji}</span>}
       <div className="row-main">
         <div className="row-name">{name}</div>
         <div className="row-detail">{detail}</div>
       </div>
-      <button data-tut={tut} className="btn buy" disabled={coins < cost} onClick={onBuy}>🪙 {fmt(cost)}</button>
+      <button data-tut={tut} className="btn buy" disabled={coins < cost} onClick={onBuy}><Icon name="icon-coin" emoji="🪙" size={16} /> {fmt(cost)}</button>
     </div>
   );
 }

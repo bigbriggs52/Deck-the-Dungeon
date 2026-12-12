@@ -3,6 +3,7 @@ import { botTier, BOT_TIER_TEXT } from '../game/bot';
 import { hotZone } from '../game/cards';
 import { coinsPerTap, spinCost, xpToNext } from '../game/player';
 import { Tutorial } from './Tutorial';
+import { Icon } from './Icon';
 import { Cards } from './Cards';
 import { Decks } from './Decks';
 import { Home } from './Home';
@@ -11,11 +12,11 @@ import { Slots } from './Slots';
 import { fmt, fmtDuration, useStore } from './store';
 
 const TABS = [
-  { id: 'home', label: 'Home', icon: '📬' },
-  { id: 'slots', label: 'Slots', icon: '🎰' },
-  { id: 'cards', label: 'Cards', icon: '🃏' },
-  { id: 'decks', label: 'Decks', icon: '📚' },
-  { id: 'play', label: 'Play', icon: '⚔️' },
+  { id: 'home', label: 'Home', icon: '📬', img: 'tab-home' },
+  { id: 'slots', label: 'Slots', icon: '🎰', img: 'tab-slots' },
+  { id: 'cards', label: 'Cards', icon: '🃏', img: 'tab-cards' },
+  { id: 'decks', label: 'Decks', icon: '📚', img: 'tab-decks' },
+  { id: 'play', label: 'Play', icon: '⚔️', img: 'tab-play' },
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
 
@@ -34,8 +35,8 @@ export function App() {
         </button>
         <div className="brand">Deck the Dungeon</div>
         <div className="wallet">
-          <span>🪙 {fmt(player.coins)}</span>
-          {player.freeSpins > 0 && <span className="free">🎰{player.freeSpins}</span>}
+          <span><Icon name="icon-coin" emoji="🪙" /> {fmt(player.coins)}</span>
+          {player.freeSpins > 0 && <span className="free"><Icon name="icon-free-spin" emoji="🎰" /> {player.freeSpins}</span>}
         </div>
       </header>
 
@@ -50,7 +51,7 @@ export function App() {
       <nav className="tabbar">
         {TABS.map((t) => (
           <button key={t.id} data-tab={t.id} className={`tab ${tab === t.id ? 'on' : ''}`} onClick={() => setTab(t.id)}>
-            <span className="tab-icon">{t.icon}</span>
+            <span className="tab-icon"><Icon name={t.img} emoji={t.icon} size={28} /></span>
             <span className="tab-label">{t.label}</span>
           </button>
         ))}
@@ -65,9 +66,9 @@ export function App() {
       {welcomeBack && (
         <div className="modal-bg" onClick={dismissWelcome}>
           <div className="modal center">
-            <div className="pack-icon">💌</div>
+            <div className="pack-icon"><Icon name="icon-letter" emoji="💌" size={84} /></div>
             <h2>Welcome back!</h2>
-            <p>Your managers earned <b>🪙 {fmt(welcomeBack.earned)}</b> while you were gone for {fmtDuration(welcomeBack.ms)}.</p>
+            <p>Your managers earned <b><Icon name="icon-coin" emoji="🪙" /> {fmt(welcomeBack.earned)}</b> while you were gone for {fmtDuration(welcomeBack.ms)}.</p>
             <button className="btn big" onClick={dismissWelcome}>Collect</button>
           </div>
         </div>
