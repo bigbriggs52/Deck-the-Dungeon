@@ -137,7 +137,7 @@ export const CREATURES: Creature[] = [
   C('tax-possum', 'Tax Possum', 'critter', 1, 1, '💼', 'Plays dead every April.'),
   C('pigeon-mailman', 'Pigeon Mail Carrier', 'critter', 1, 2, '🐦', 'Delivers 30% of letters. Eats the rest.'),
   C('squirrel-thief', 'Squirrel Burglar', 'critter', 2, 3, '🐿️', 'Acorns, coins, your car keys. All his.'),
-  C('rat-chef', 'Rat Chef', 'critter', 3, 5, '🐀', 'Five-star kitchen. Zero health inspections.'),
+  C('rat-chef', 'Food Truck Rat', 'critter', 3, 5, '🐀', 'Five-star food truck. Zero health inspections.'),
   C('frog-lifeguard', 'Frog Lifeguard', 'critter', 2, 4, '🐸', 'No running near the lava.'),
   C('snail-courier', 'Jetpack Snail', 'critter', 3, 5, '🐌', 'Rocket powered. Still late.'),
   C('cat-overlord', 'Cat Overlord', 'critter', 4, 7, '🐈‍⬛', 'Knocks your best card off the table.'),
