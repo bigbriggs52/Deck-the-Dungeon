@@ -1,22 +1,25 @@
 // The player's save: economy, collection, decks, progression. All functions return a new state.
-import { CHAPTERS, MANAGERS, RENAMED_CREATURES, RarityId, SPECIES_LIST, SpeciesId, TAP_UPGRADE } from './data';
+import { CHAPTERS, FightRule, MANAGERS, PACK_PRICE, RENAMED_CREATURES, SPARKS_PER_FIGHT, SPELLS, SpeciesId, SPECIES_LIST, TAP_UPGRADE, RarityId } from './data';
 import {
-  Card, MAX_CARD_LEVEL, MAX_PLAYER_LEVEL, MobCard, creatureOf, mergeMobs, recycleValue, rollConsumable, rollMob,
-  rollPack, upgradeCost,
+  Card, MAX_CARD_LEVEL, MAX_PLAYER_LEVEL, MobCard, cardCost, cardSpecies, creatureOf, mergeMobs, mobStats, rarityPoints,
+  recycleValue, rollMob, rollPack, upgradeCost,
 } from './cards';
-import { DECK_SIZE, MIN_MOBS } from './match';
-import { Rng, newId, weighted } from './rng';
+import { DECK_SIZE, DeckList, landCount } from './match';
+import { Rng, newId } from './rng';
 
-export const SAVE_KEY = 'deck-the-dungeon-save-v1';
+export const SAVE_KEY = 'deck-the-dungeon-save-v2';
 export const OFFLINE_CAP_MS = 8 * 60 * 60 * 1000;
-export const PITY_SPINS = 30;
+export const START_SPARKS = 25;
 
-export interface Deck { id: string; name: string; cardIds: string[] }
+export interface Deck { id: string; name: string; cardIds: string[]; lands: Partial<Record<SpeciesId, number>> }
 
 export interface PlayerState {
-  version: 1;
+  version: 2;
   name: string;
-  coins: number;
+  coins: number; // earned in story mode, buys packs
+  hype: number; // earned by the tapper, buys tapper level-ups
+  sparks: number; // story energy, earned from tapper level-ups
+  dust: number; // from recycling, upgrades cards
   tapLevel: number;
   managers: Record<string, number>;
   lastSeen: number;
@@ -25,45 +28,31 @@ export interface PlayerState {
   collection: Card[];
   decks: Deck[];
   activeDeck: string;
-  dust: Record<SpeciesId, number>;
-  freeSpins: number;
-  spinsSincePity: number;
-  totalSpins: number;
-  storyProgress: { chapter: number; battle: number }; // next battle to play (0-based battle)
-  stats: { wins: number; losses: number; taps: number; merges: number };
-  tutorial: number; // index into the tutorial steps; TUTORIAL_DONE when finished or skipped
+  storyBeaten: string[]; // "chapter-fight" keys
+  stats: { wins: number; losses: number; taps: number; merges: number; packs: number };
+  tutorial: number;
 }
 
 export const TUTORIAL_DONE = 999;
 
-export function emptyDust(): Record<SpeciesId, number> {
-  return Object.fromEntries(SPECIES_LIST.map((s) => [s, 0])) as Record<SpeciesId, number>;
+export function fightKey(chapter: number, fight: number) { return `${chapter}-${fight}`; }
+
+function spellCard(template: string): Card {
+  return { id: newId(), type: 'spell', template, rarity: 0 };
 }
 
 export function newPlayer(rng: Rng, now = Date.now()): PlayerState {
-  const mobs: Card[] = Array.from({ length: 17 }, () => rollMob(rng, 1));
-  const cons: Card[] = Array.from({ length: 8 }, () => rollConsumable(rng, 1));
-  const collection = [...mobs, ...cons];
-  const deck: Deck = { id: newId('d'), name: 'Starter Deck', cardIds: collection.map((c) => c.id) };
+  const goblins = Array.from({ length: 14 }, () => rollMob(rng, 1, { species: 'goblin', maxRarity: 1 as RarityId }));
+  const humans = Array.from({ length: 14 }, () => rollMob(rng, 1, { species: 'human', maxRarity: 1 as RarityId }));
+  const spells = [spellCard('banana-peel'), spellCard('touch-grass'), spellCard('suspicious-burrito')];
+  const rock: Card = { id: newId(), type: 'gadget', template: 'pet-rock', rarity: 0 };
+  const collection: Card[] = [...goblins, ...humans, ...spells, rock];
+  const deckCards = [...goblins.slice(0, 10), ...humans.slice(0, 8), spells[0], spells[1]];
+  const deck: Deck = { id: newId('d'), name: 'Starter Deck', cardIds: deckCards.map((c) => c.id), lands: { goblin: 5, human: 5 } };
   return {
-    version: 1,
-    name: 'Contestant',
-    coins: 300,
-    tapLevel: 0,
-    managers: {},
-    lastSeen: now,
-    level: 1,
-    xp: 0,
-    collection,
-    decks: [deck],
-    activeDeck: deck.id,
-    dust: emptyDust(),
-    freeSpins: 3,
-    spinsSincePity: 0,
-    totalSpins: 0,
-    storyProgress: { chapter: 0, battle: 0 },
-    stats: { wins: 0, losses: 0, taps: 0, merges: 0 },
-    tutorial: 0,
+    version: 2, name: 'Contestant', coins: 0, hype: 0, sparks: START_SPARKS, dust: 0, tapLevel: 0, managers: {},
+    lastSeen: now, level: 1, xp: 0, collection, decks: [deck], activeDeck: deck.id, storyBeaten: [],
+    stats: { wins: 0, losses: 0, taps: 0, merges: 0, packs: 0 }, tutorial: 0,
   };
 }
 
@@ -77,22 +66,14 @@ export function addXp(p: PlayerState, amount: number): XpResult {
   let { level, xp } = p;
   xp += amount;
   let gained = 0;
-  while (level < MAX_PLAYER_LEVEL && xp >= xpToNext(level)) {
-    xp -= xpToNext(level);
-    level++;
-    gained++;
-  }
+  while (level < MAX_PLAYER_LEVEL && xp >= xpToNext(level)) { xp -= xpToNext(level); level++; gained++; }
   if (level >= MAX_PLAYER_LEVEL) xp = Math.min(xp, xpToNext(level));
   return { state: { ...p, level, xp }, levelsGained: gained };
 }
 
-// ---------- tapper ----------
-export function coinsPerTap(p: PlayerState): number {
-  return (1 + p.tapLevel) * (1 + Math.floor(p.level / 10));
-}
-export function tapUpgradeCost(p: PlayerState): number {
-  return Math.round(TAP_UPGRADE.baseCost * Math.pow(TAP_UPGRADE.growth, p.tapLevel));
-}
+// ---------- tapper: Hype in, Sparks out ----------
+export function hypePerTap(p: PlayerState): number { return 1 + p.tapLevel; }
+export function tapUpgradeCost(p: PlayerState): number { return Math.round(TAP_UPGRADE.baseCost * Math.pow(TAP_UPGRADE.growth, p.tapLevel)); }
 export function managerCost(p: PlayerState, id: string): number {
   const m = MANAGERS.find((x) => x.id === id)!;
   return Math.round(m.baseCost * Math.pow(1.15, p.managers[id] ?? 0));
@@ -100,130 +81,32 @@ export function managerCost(p: PlayerState, id: string): number {
 export function idleRate(p: PlayerState): number {
   return MANAGERS.reduce((s, m) => s + m.rate * (p.managers[m.id] ?? 0), 0);
 }
-
 export function tap(p: PlayerState): PlayerState {
-  return { ...p, coins: p.coins + coinsPerTap(p), stats: { ...p.stats, taps: p.stats.taps + 1 } };
+  return { ...p, hype: p.hype + hypePerTap(p), stats: { ...p.stats, taps: p.stats.taps + 1 } };
 }
 export function buyTapUpgrade(p: PlayerState): XpResult | null {
   const cost = tapUpgradeCost(p);
-  if (p.coins < cost) return null;
-  return addXp({ ...p, coins: p.coins - cost, tapLevel: p.tapLevel + 1 }, 3);
+  if (p.hype < cost) return null;
+  return addXp({ ...p, hype: p.hype - cost, tapLevel: p.tapLevel + 1, sparks: p.sparks + TAP_UPGRADE.sparks }, 2);
 }
 export function buyManager(p: PlayerState, id: string): XpResult | null {
   const cost = managerCost(p, id);
-  if (p.coins < cost) return null;
+  if (p.hype < cost) return null;
   const m = MANAGERS.find((x) => x.id === id)!;
-  return addXp({ ...p, coins: p.coins - cost, managers: { ...p.managers, [id]: (p.managers[id] ?? 0) + 1 } }, m.xp);
+  return addXp({ ...p, hype: p.hype - cost, sparks: p.sparks + m.sparks, managers: { ...p.managers, [id]: (p.managers[id] ?? 0) + 1 } }, m.xp);
 }
-/** Idle income since lastSeen, capped at 8 hours. */
+/** Idle Hype since lastSeen, capped at 8 hours, so you have to check in now and then. */
 export function collectIdle(p: PlayerState, now: number): { state: PlayerState; earned: number; ms: number } {
   const ms = Math.max(0, Math.min(OFFLINE_CAP_MS, now - p.lastSeen));
-  const earned = Math.floor((idleRate(p) * ms) / 1000);
-  return { state: { ...p, coins: p.coins + earned, lastSeen: now }, earned, ms };
+  const earned = (idleRate(p) * ms) / 1000;
+  return { state: { ...p, hype: p.hype + earned, lastSeen: now }, earned, ms };
 }
 
-// ---------- slot machine ----------
-export type SlotSymbol = 'pack' | 'gem' | 'dust' | 'coin' | 'spin' | 'skull';
-export const SLOT_SYMBOLS: Record<SlotSymbol, { emoji: string; name: string }> = {
-  pack: { emoji: '📦', name: 'Pack' },
-  gem: { emoji: '💎', name: 'Gem' },
-  dust: { emoji: '✨', name: 'Dust' },
-  coin: { emoji: '🪙', name: 'Coins' },
-  spin: { emoji: '🎰', name: 'Spin' },
-  skull: { emoji: '💀', name: 'Skull' },
-};
-
-export function spinCost(p: PlayerState): number {
-  return 100 + 15 * (p.level - 1);
-}
-export function luck(p: PlayerState): number {
-  return (p.level - 1) / (MAX_PLAYER_LEVEL - 1); // 0..1
-}
-function reelWeights(p: PlayerState) {
-  const L = luck(p);
-  return [
-    { item: 'pack' as SlotSymbol, w: 28 + 8 * L },
-    { item: 'gem' as SlotSymbol, w: 7 + 8 * L },
-    { item: 'dust' as SlotSymbol, w: 20 },
-    { item: 'coin' as SlotSymbol, w: 20 },
-    { item: 'spin' as SlotSymbol, w: 9 },
-    { item: 'skull' as SlotSymbol, w: 16 - 10 * L },
-  ];
-}
-
-export interface SpinPrize {
-  label: string;
-  packs: Card[][];
-  coins: number;
-  dust: Partial<Record<SpeciesId, number>>;
-  freeSpins: number;
-  pity: boolean;
-}
-
-export interface SpinResult { state: PlayerState; reels: SlotSymbol[]; prize: SpinPrize }
-
-export function spin(p: PlayerState, rng: Rng): SpinResult | null {
-  const useFree = p.freeSpins > 0;
-  const cost = spinCost(p);
-  if (!useFree && p.coins < cost) return null;
-  let reels: SlotSymbol[] = [0, 1, 2].map(() => weighted(rng, reelWeights(p)));
-  let pity = false;
-  if (p.totalSpins === 0) reels = ['pack', 'pack', 'dust']; // first spin always wins a pack (tutorial)
-  if (p.spinsSincePity + 1 >= PITY_SPINS && !(reels[0] === 'gem' && reels[1] === 'gem' && reels[2] === 'gem')) {
-    reels = ['gem', 'gem', 'gem'];
-    pity = true;
-  }
-  const counts = new Map<SlotSymbol, number>();
-  reels.forEach((r) => counts.set(r, (counts.get(r) ?? 0) + 1));
-  let top: SlotSymbol = reels[0];
-  let n = 0;
-  counts.forEach((c, s) => { if (c > n) { n = c; top = s; } });
-
-  const prize: SpinPrize = { label: 'No match. The audience boos politely.', packs: [], coins: 0, dust: {}, freeSpins: 0, pity };
-  const lvl = p.level;
-  const dustSplit = (total: number) => {
-    const d: Partial<Record<SpeciesId, number>> = {};
-    for (let i = 0; i < 3; i++) {
-      const s = SPECIES_LIST[Math.floor(rng() * SPECIES_LIST.length)];
-      d[s] = (d[s] ?? 0) + Math.round(total / 3);
-    }
-    return d;
-  };
-  if (n === 3) {
-    switch (top) {
-      case 'pack': prize.label = 'JACKPOT! Two packs!'; prize.packs = [rollPack(rng, lvl), rollPack(rng, lvl)]; break;
-      case 'gem': prize.label = pity ? 'Pity meter full! Epic pack, on the house.' : 'TRIPLE GEMS! Epic pack!'; prize.packs = [rollPack(rng, lvl, 3 as RarityId)]; break;
-      case 'dust': prize.label = 'Dust storm!'; prize.dust = dustSplit(150 * (1 + lvl / 10)); break;
-      case 'coin': prize.label = 'Coin jackpot!'; prize.coins = spinCost(p) * 10; break;
-      case 'spin': prize.label = '5 free spins!'; prize.freeSpins = 5; break;
-      case 'skull': prize.label = 'Cursed! Have some spooky dust.'; prize.dust = dustSplit(100); break;
-    }
-  } else if (n === 2) {
-    switch (top) {
-      case 'pack': prize.label = 'A pack!'; prize.packs = [rollPack(rng, lvl)]; break;
-      case 'gem': prize.label = 'Shiny! A pack and some dust.'; prize.packs = [rollPack(rng, lvl)]; prize.dust = dustSplit(45); break;
-      case 'dust': prize.label = 'A little dust.'; prize.dust = dustSplit(30); break;
-      case 'coin': prize.label = 'Coins back, plus some.'; prize.coins = spinCost(p) * 2; break;
-      case 'spin': prize.label = 'A free spin!'; prize.freeSpins = 1; break;
-      case 'skull': prize.label = 'Two skulls. Spooky, but nothing.'; break;
-    }
-  } else {
-    prize.coins = 10;
-  }
-
-  const dust = { ...p.dust };
-  for (const [s, v] of Object.entries(prize.dust)) dust[s as SpeciesId] += v ?? 0;
-  const gotPity = n === 3 && top === 'gem';
-  const state: PlayerState = {
-    ...p,
-    coins: p.coins - (useFree ? 0 : cost) + prize.coins,
-    freeSpins: p.freeSpins - (useFree ? 1 : 0) + prize.freeSpins,
-    dust,
-    spinsSincePity: gotPity ? 0 : p.spinsSincePity + 1,
-    totalSpins: p.totalSpins + 1,
-    collection: [...p.collection, ...prize.packs.flat()],
-  };
-  return { state, reels, prize };
+// ---------- packs ----------
+export function buyPack(p: PlayerState, rng: Rng): { state: PlayerState; cards: Card[] } | null {
+  if (p.coins < PACK_PRICE) return null;
+  const cards = rollPack(rng, p.level);
+  return { state: { ...p, coins: p.coins - PACK_PRICE, collection: [...p.collection, ...cards], stats: { ...p.stats, packs: p.stats.packs + 1 } }, cards };
 }
 
 // ---------- collection ----------
@@ -234,36 +117,16 @@ function removeFromDecks(decks: Deck[], ids: Set<string>): Deck[] {
 export function upgradeCard(p: PlayerState, cardId: string): PlayerState | null {
   const card = p.collection.find((c) => c.id === cardId);
   if (!card || card.type !== 'mob' || card.level >= MAX_CARD_LEVEL) return null;
-  const species = creatureOf(card).species;
   const cost = upgradeCost(card);
-  if (p.dust[species] < cost) return null;
+  if (p.dust < cost) return null;
   const up: MobCard = { ...card, level: card.level + 1, dustSpent: card.dustSpent + cost };
-  return {
-    ...p,
-    dust: { ...p.dust, [species]: p.dust[species] - cost },
-    collection: p.collection.map((c) => (c.id === cardId ? up : c)),
-  };
+  return { ...p, dust: p.dust - cost, collection: p.collection.map((c) => (c.id === cardId ? up : c)) };
 }
 
-export function recycleCards(p: PlayerState, ids: string[]): { state: PlayerState; dust: Partial<Record<SpeciesId, number>>; coins: number } {
+export function recycleCards(p: PlayerState, ids: string[]): { state: PlayerState; dust: number } {
   const set = new Set(ids);
-  const dust = { ...p.dust };
-  const gained: Partial<Record<SpeciesId, number>> = {};
-  let coins = 0;
-  for (const c of p.collection) {
-    if (!set.has(c.id)) continue;
-    const v = recycleValue(c);
-    if (c.type === 'mob') {
-      const s = creatureOf(c).species;
-      dust[s] += v;
-      gained[s] = (gained[s] ?? 0) + v;
-    } else coins += v;
-  }
-  return {
-    state: { ...p, dust, coins: p.coins + coins, collection: p.collection.filter((c) => !set.has(c.id)), decks: removeFromDecks(p.decks, set) },
-    dust: gained,
-    coins,
-  };
+  const dust = p.collection.filter((c) => set.has(c.id)).reduce((s, c) => s + recycleValue(c), 0);
+  return { state: { ...p, dust: p.dust + dust, collection: p.collection.filter((c) => !set.has(c.id)), decks: removeFromDecks(p.decks, set) }, dust };
 }
 
 export function mergeCards(p: PlayerState, ids: string[], rng: Rng): { state: PlayerState; card: MobCard; keep: number; levelsGained: number } | null {
@@ -272,9 +135,7 @@ export function mergeCards(p: PlayerState, ids: string[], rng: Rng): { state: Pl
   const res = mergeMobs(cards, rng, p.level);
   const set = new Set(ids);
   const base: PlayerState = {
-    ...p,
-    collection: [...p.collection.filter((c) => !set.has(c.id)), res.card],
-    decks: removeFromDecks(p.decks, set),
+    ...p, collection: [...p.collection.filter((c) => !set.has(c.id)), res.card], decks: removeFromDecks(p.decks, set),
     stats: { ...p.stats, merges: p.stats.merges + 1 },
   };
   const xp = addXp(base, 25);
@@ -289,6 +150,9 @@ export function deckCards(p: PlayerState, deck: Deck): Card[] {
   const byId = new Map(p.collection.map((c) => [c.id, c]));
   return deck.cardIds.map((id) => byId.get(id)).filter((c): c is Card => !!c);
 }
+export function deckList(p: PlayerState, deck: Deck): DeckList {
+  return { cards: deckCards(p, deck), lands: deck.lands };
+}
 export function saveDeck(p: PlayerState, deck: Deck): PlayerState {
   const exists = p.decks.some((d) => d.id === deck.id);
   return { ...p, decks: exists ? p.decks.map((d) => (d.id === deck.id ? deck : d)) : [...p.decks, deck] };
@@ -298,55 +162,106 @@ export function deleteDeck(p: PlayerState, id: string): PlayerState {
   const decks = p.decks.filter((d) => d.id !== id);
   return { ...p, decks, activeDeck: p.activeDeck === id ? decks[0].id : p.activeDeck };
 }
-/** Fill a deck to 25 with the strongest cards not already in it, keeping at least 15 Mobs. */
-export function autoFill(p: PlayerState, deck: Deck): Deck {
-  const ids = new Set(deck.cardIds);
-  const score = (c: Card) => c.rarity * 10 + (c.type === 'mob' ? c.level * 2 + 5 : 0);
-  const pool = p.collection.filter((c) => !ids.has(c.id)).sort((a, b) => score(b) - score(a));
-  const result = deckCards(p, deck);
-  let mobs = result.filter((c) => c.type === 'mob').length;
-  for (const c of pool) {
-    if (result.length >= DECK_SIZE) break;
-    const slotsLeft = DECK_SIZE - result.length;
-    if (c.type !== 'mob' && MIN_MOBS - mobs >= slotsLeft) continue;
-    result.push(c);
-    if (c.type === 'mob') mobs++;
+
+function cardScore(c: Card): number {
+  if (c.type === 'mob') { const s = mobStats(c); return s.power + s.defense + c.rarity; }
+  return 3 + c.rarity;
+}
+
+/** Split land slots between species by how many mana symbols the cards need. */
+export function suggestLands(cards: Card[], slots: number, allowed?: SpeciesId[]): Partial<Record<SpeciesId, number>> {
+  const need = new Map<SpeciesId, number>();
+  cards.forEach((c) => { const k = cardCost(c); if (k.species) need.set(k.species, (need.get(k.species) ?? 0) + k.pips); });
+  if (!need.size) (allowed ?? ['human']).forEach((s) => need.set(s, 1));
+  const total = [...need.values()].reduce((a, b) => a + b, 0);
+  const entries = [...need.entries()].sort((a, b) => b[1] - a[1]);
+  const lands: Partial<Record<SpeciesId, number>> = {};
+  let given = 0;
+  entries.forEach(([s, n], i) => {
+    const share = i === entries.length - 1 ? slots - given : Math.max(1, Math.round((slots * n) / total));
+    lands[s] = Math.max(0, share);
+    given += lands[s]!;
+  });
+  return lands;
+}
+
+/** Build the best legal deck for a fight from the collection (or for practice when no rule is given). */
+export function autoBuild(p: PlayerState, rule?: FightRule, base?: Deck): Deck {
+  const budget = rule?.budget ?? 999;
+  let pool = p.collection.filter((c) => {
+    const s = cardSpecies(c);
+    if (rule?.species && s && !rule.species.includes(s)) return false;
+    if (rule?.maxRarity !== undefined && c.rarity > rule.maxRarity) return false;
+    return true;
+  });
+  if (rule?.maxSpecies) {
+    const counts = new Map<SpeciesId, number>();
+    pool.forEach((c) => { const s = cardSpecies(c); if (s) counts.set(s, (counts.get(s) ?? 0) + cardScore(c)); });
+    const keep = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, rule.maxSpecies).map(([s]) => s);
+    pool = pool.filter((c) => { const s = cardSpecies(c); return !s || keep.includes(s); });
   }
-  return { ...deck, cardIds: result.map((c) => c.id) };
+  // Mostly Mobs, a few others, each picked by strength while leaving room in the budget.
+  const target = 20;
+  const sorted = pool.slice().sort((a, b) => cardScore(b) - cardScore(a));
+  const chosen: Card[] = [];
+  let pts = 0;
+  let others = 0;
+  for (const c of sorted) {
+    if (chosen.length >= target) break;
+    if (c.type !== 'mob' && others >= 4) continue;
+    const left = target - chosen.length - 1;
+    if (pts + rarityPoints(c) + left > budget) continue;
+    chosen.push(c);
+    pts += rarityPoints(c);
+    if (c.type !== 'mob') others++;
+  }
+  // Make sure there are enough Mobs.
+  const lands = suggestLands(chosen, DECK_SIZE - chosen.length, rule?.species);
+  const deck: Deck = base ? { ...base } : { id: newId('d'), name: 'New Deck', cardIds: [], lands: {} };
+  return { ...deck, cardIds: chosen.map((c) => c.id), lands };
+}
+
+export function deckSize(p: PlayerState, d: Deck): number {
+  return deckCards(p, d).length + landCount(d.lands);
 }
 
 // ---------- battles ----------
-export interface BattleReward { coins: number; xp: number; freeSpins: number; packs: Card[][]; note: string[] }
+export interface BattleReward { coins: number; xp: number; packs: Card[][]; note: string[] }
 
-export function battleReward(p: PlayerState, outcome: 'win' | 'loss' | 'draw' | 'retreat', mode: 'practice' | 'story', rng: Rng, storyClear = false): BattleReward {
-  const lvl = p.level;
-  let coins = 0, xp = 0, freeSpins = 0;
-  const packs: Card[][] = [];
+export function canAffordFight(p: PlayerState): boolean { return p.sparks >= SPARKS_PER_FIGHT; }
+export function payFight(p: PlayerState): PlayerState { return { ...p, sparks: p.sparks - SPARKS_PER_FIGHT }; }
+
+export function battleReward(p: PlayerState, won: boolean, mode: 'practice' | 'story', rng: Rng, chapter = 0, fight = 0): BattleReward {
   const note: string[] = [];
-  if (outcome === 'win') { coins = 150 + lvl * 20; xp = 60; freeSpins = 1; }
-  else if (outcome === 'draw') { coins = 80 + lvl * 10; xp = 35; }
-  else if (outcome === 'loss') { coins = 40 + lvl * 5; xp = 20; }
-  else { coins = 20 + lvl * 2; xp = 10; }
-  if (mode === 'practice') { coins = Math.round(coins / 2); xp = Math.round(xp / 2); freeSpins = 0; }
-  if (mode === 'story' && outcome === 'win') xp += 20;
-  if (storyClear) { packs.push(rollPack(rng, lvl, 3 as RarityId)); xp += 150; note.push('Chapter cleared! Epic pack unlocked.'); }
-  return { coins, xp, freeSpins, packs, note };
+  const packs: Card[][] = [];
+  if (mode === 'practice') return { coins: 0, xp: won ? 15 : 5, packs, note: ['Practice gives a little XP, but no coins.'] };
+  if (!won) return { coins: 10, xp: 15, packs, note };
+  let coins = 50 + chapter * 15;
+  let xp = 40 + chapter * 10;
+  const first = !p.storyBeaten.includes(fightKey(chapter, fight));
+  if (first) { coins += 100; xp += 40; note.push('First clear bonus: +100 coins.'); }
+  if (first && fight === CHAPTERS[chapter].fights.length - 1) {
+    packs.push(rollPack(rng, p.level + 10));
+    note.push('Boss beaten! Free pack added to your collection.');
+  }
+  return { coins, xp, packs, note };
 }
 
-export function applyBattle(p: PlayerState, r: BattleReward, won: boolean, advanceStory: boolean): XpResult {
-  let story = p.storyProgress;
-  if (advanceStory) {
-    story = story.battle >= 5 ? { chapter: Math.min(CHAPTERS.length, story.chapter + 1), battle: 0 } : { ...story, battle: story.battle + 1 };
-  }
+export function applyBattle(p: PlayerState, r: BattleReward, won: boolean, mode: 'practice' | 'story', chapter = 0, fight = 0): XpResult {
+  const key = fightKey(chapter, fight);
+  const beaten = mode === 'story' && won && !p.storyBeaten.includes(key) ? [...p.storyBeaten, key] : p.storyBeaten;
   const base: PlayerState = {
-    ...p,
-    coins: p.coins + r.coins,
-    freeSpins: p.freeSpins + r.freeSpins,
-    collection: [...p.collection, ...r.packs.flat()],
-    storyProgress: story,
+    ...p, coins: p.coins + r.coins, collection: [...p.collection, ...r.packs.flat()], storyBeaten: beaten,
     stats: { ...p.stats, wins: p.stats.wins + (won ? 1 : 0), losses: p.stats.losses + (won ? 0 : 1) },
   };
   return addXp(base, r.xp);
+}
+
+/** A fight is open once the one before it has been beaten. */
+export function fightUnlocked(p: PlayerState, chapter: number, fight: number): boolean {
+  if (chapter === 0 && fight === 0) return true;
+  if (fight === 0) return p.storyBeaten.includes(fightKey(chapter - 1, CHAPTERS[chapter - 1].fights.length - 1));
+  return p.storyBeaten.includes(fightKey(chapter, fight - 1));
 }
 
 // ---------- save / load ----------
@@ -355,9 +270,9 @@ export function load(rng: Rng): PlayerState {
     const raw = localStorage.getItem(SAVE_KEY);
     if (raw) {
       const p = JSON.parse(raw) as PlayerState;
-      if (p.version === 1) {
+      if (p.version === 2) {
         const collection = p.collection.map((c) => (c.type === 'mob' && RENAMED_CREATURES[c.creature] ? { ...c, creature: RENAMED_CREATURES[c.creature] } : c));
-        return { ...newPlayer(rng), ...p, collection, dust: { ...emptyDust(), ...p.dust } };
+        return { ...newPlayer(rng), ...p, collection };
       }
     }
   } catch {
@@ -366,9 +281,7 @@ export function load(rng: Rng): PlayerState {
   return newPlayer(rng);
 }
 export function save(p: PlayerState) {
-  try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(p));
-  } catch {
-    // storage full or blocked
-  }
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(p)); } catch { /* storage full or blocked */ }
 }
+
+export { SPECIES_LIST, SPELLS, creatureOf };
