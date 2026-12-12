@@ -83,7 +83,7 @@ export const CREATURES: Creature[] = [
   C('deep-karen', 'Karen of the Deep', 'human', 4, 7, '💇', 'Wants to speak to the dungeon manager.'),
   C('gym-bro', 'Gym Bro', 'human', 3, 6, '💪', 'Never skips arm day. Always skips leg day.'),
   C('influencer', 'Dungeon Influencer', 'human', 2, 3, '🤳', "Don't forget to like and subscribe before you die."),
-  C('mall-cop', 'Mall Cop', 'human', 1, 2, '👮', 'Patrols the dungeon on a segway.'),
+  C('mall-cop', 'Mall Cop', 'human', 1, 2, '👮', 'Patrols the dungeon on a wobbly scooter.'),
   C('grandma-knitter', 'Grandma Knits', 'human', 2, 4, '👵', 'Knitted chainmail. Very itchy. Very strong.'),
   C('pizza-guy', 'Lost Pizza Guy', 'human', 1, 2, '🍕', 'Thirty minutes or it is free. It has been six days.'),
   C('camp-counselor', 'Camp Counselor', 'human', 3, 5, '📣', 'Who is ready for a TRUST FALL into the pit?'),
@@ -145,7 +145,7 @@ export const CREATURES: Creature[] = [
   C('hamster-wheel', 'Hamster Power Plant', 'critter', 2, 3, '🐹', 'Powers the whole dungeon. Needs a raise.'),
   // Constructs
   C('vending-machine', 'Haunted Vending Machine', 'construct', 5, 9, '🥤', 'Takes your coin. Keeps your soul.'),
-  C('roomba-of-doom', 'Roomba of Doom', 'construct', 6, 10, '🧹', 'Cleans the floor. And the enemies.'),
+  C('robovac-of-doom', 'Robo-Vac of Doom', 'construct', 6, 10, '🧹', 'Cleans the floor. And the enemies.'),
   C('toaster-knight', 'Toaster Knight', 'construct', 3, 5, '🍞', 'For honor! And bagels.'),
   C('printer-golem', 'Printer Golem', 'construct', 4, 7, '🖨️', 'Paper jam. Again. Forever.'),
   C('traffic-cone-golem', 'Traffic Cone Golem', 'construct', 3, 6, '🚧', 'Lane closed. Permanently.'),
@@ -157,6 +157,9 @@ export const CREATURES: Creature[] = [
 ];
 
 export const CREATURE_BY_ID: Record<string, Creature> = Object.fromEntries(CREATURES.map((c) => [c.id, c]));
+
+/** Old creature ids from earlier saves, mapped to their current id. */
+export const RENAMED_CREATURES: Record<string, string> = { 'roomba-of-doom': 'robovac-of-doom' };
 
 // Roll 3 picks a title. Lower rolls give plainer titles; 90+ gives the fancy ones.
 export const TITLES: string[] = [
@@ -295,5 +298,5 @@ export const CHAPTERS: ChapterDef[] = [
   { id: 2, name: 'Floor 2: The Haunted Food Court', blurb: 'The undead run every stall. The lines never move.', botLevel: 6, theme: ['undead', 'critter'], fixedMap: 'giftshop', boss: { name: 'Ghost Landlord, Collector of Rent', creature: 'ghost-landlord', power: 13, cost: 4 } },
   { id: 3, name: 'Floor 3: The Wizard Laundromat', blurb: 'Every dryer is enchanted. None of them dry.', botLevel: 12, theme: ['wizard', 'human'], fixedMap: 'laundromat', boss: { name: 'Big Hat Wizard, Hat Is the Boss', creature: 'hat-wizard', power: 14, cost: 4 } },
   { id: 4, name: 'Floor 4: The Alien Parking Lot', blurb: 'Tourists from Zorp parked across six spaces.', botLevel: 20, theme: ['alien', 'construct'], fixedMap: 'parking', boss: { name: 'Mothership Mom, Do Not Test Her', creature: 'mothership-mom', power: 16, cost: 5 } },
-  { id: 5, name: 'Floor 5: The Orca Uprising', blurb: 'Something in the flooded basement wants your boat.', botLevel: 30, theme: ['construct', 'critter', 'undead'], fixedMap: 'lava', boss: { name: 'Roomba of Doom, Final Form', creature: 'roomba-of-doom', power: 18, cost: 6 } },
+  { id: 5, name: 'Floor 5: The Orca Uprising', blurb: 'Something in the flooded basement wants your boat.', botLevel: 30, theme: ['construct', 'critter', 'undead'], fixedMap: 'lava', boss: { name: 'Robo-Vac of Doom, Final Form', creature: 'robovac-of-doom', power: 18, cost: 6 } },
 ];

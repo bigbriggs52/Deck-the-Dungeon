@@ -1,5 +1,5 @@
 // The player's save: economy, collection, decks, progression. All functions return a new state.
-import { CHAPTERS, MANAGERS, RarityId, SPECIES_LIST, SpeciesId, TAP_UPGRADE } from './data';
+import { CHAPTERS, MANAGERS, RENAMED_CREATURES, RarityId, SPECIES_LIST, SpeciesId, TAP_UPGRADE } from './data';
 import {
   Card, MAX_CARD_LEVEL, MAX_PLAYER_LEVEL, MobCard, creatureOf, mergeMobs, recycleValue, rollConsumable, rollMob,
   rollPack, upgradeCost,
@@ -350,7 +350,10 @@ export function load(rng: Rng): PlayerState {
     const raw = localStorage.getItem(SAVE_KEY);
     if (raw) {
       const p = JSON.parse(raw) as PlayerState;
-      if (p.version === 1) return { ...newPlayer(rng), ...p, dust: { ...emptyDust(), ...p.dust } };
+      if (p.version === 1) {
+        const collection = p.collection.map((c) => (c.type === 'mob' && RENAMED_CREATURES[c.creature] ? { ...c, creature: RENAMED_CREATURES[c.creature] } : c));
+        return { ...newPlayer(rng), ...p, collection, dust: { ...emptyDust(), ...p.dust } };
+      }
     }
   } catch {
     // corrupt save: start fresh
