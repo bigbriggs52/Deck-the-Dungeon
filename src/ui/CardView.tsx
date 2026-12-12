@@ -30,11 +30,13 @@ export function CostPips({ card, size = 14 }: { card: PlayCard; size?: number })
   );
 }
 
-export function StatPair({ power, defense, damage = 0 }: { power: number; defense: number; damage?: number }) {
+/** Power and Defense as big badges over the bottom corners of the art. */
+export function StatPair({ power, defense, damage = 0, big }: { power: number; defense: number; damage?: number; big?: boolean }) {
+  const size = big ? 34 : 22;
   return (
-    <div className="stat-pair">
-      <span className="stat-p"><Icon name="icon-power" emoji="💪" size={13} />{power}</span>
-      <span className={`stat-d ${damage ? 'hurt' : ''}`}><Icon name="icon-defense" emoji="🛡️" size={13} />{defense - damage}</span>
+    <div className={`stat-pair ${big ? 'big' : ''}`}>
+      <span className="stat-badge p" title="Power: damage it deals"><Icon name="icon-power" emoji="💪" size={size} /><b>{power}</b></span>
+      <span className={`stat-badge d ${damage ? 'hurt' : ''}`} title="Defense: damage it can take"><Icon name="icon-defense" emoji="🛡️" size={size} /><b>{defense - damage}</b></span>
     </div>
   );
 }
@@ -63,7 +65,7 @@ export function CardView({ card, size = 'md', onClick, selected, dim, badge, sho
       {badge && <div className="card-badge">{badge === 'deck' ? <Icon name="icon-star" emoji="⭐" size={14} /> : badge}</div>}
       {showPoints && card.type !== 'land' && <div className="card-points">{rarityPoints(card)}pt</div>}
       <Art card={card} />
-      {stats && <StatPair power={stats.power} defense={stats.defense} />}
+      {stats && <StatPair power={stats.power} defense={stats.defense} big={size === 'lg'} />}
       <div className="card-name">{cardName(card)}</div>
       {size !== 'sm' && (
         <div className="card-sub">

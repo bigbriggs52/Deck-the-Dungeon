@@ -4,7 +4,7 @@ import { PlayCard, cardName, cardText, creatureOf } from '../game/cards';
 import { botBlocks, botTier, botTurn, botMain } from '../game/bot';
 import {
   MatchState, Side, TargetInfo, Unit, availableMana, canAttackWith, canBlockWith, canCast, canPlayLand, canUseSpecial,
-  castCard, concede, declareAttack, endTurn, playLand, resolveCombat, round, specialTargets, spellTargets, unitDefense,
+  attackRisk, foeOf, previewCombat, castCard, concede, declareAttack, endTurn, playLand, resolveCombat, round, specialTargets, spellTargets, unitDefense,
   unitPower, useSpecial,
 } from '../game/match';
 import { BattleReward, applyBattle, battleReward } from '../game/player';
@@ -27,6 +27,8 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
   const { player, update, toast } = useStore();
   const [state, setState] = useState<MatchState>(setup.state);
   const [mode, setMode] = useState<Mode>({ kind: 'idle' });
+  const [reveal, setReveal] = useState<Record<string, string> | null>(null);
+  const [showGrave, setShowGrave] = useState<Side | null>(null);
   const [inspect, setInspect] = useState<{ card: PlayCard; unit?: Unit; fromHand?: boolean } | null>(null);
   const [showLog, setShowLog] = useState(false);
   const [reward, setReward] = useState<{ r: BattleReward; won: boolean; line: string } | null>(null);
@@ -62,7 +64,9 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
         if (s.phase === 'block') {
           const canBlock = s.sides[0].units.some((u) => !u.tapped);
           if (canBlock) { setState(s); setMode({ kind: 'block', blocker: null, blocks: {} }); return; }
-          setState(resolveCombat(s, {}));
+          setState(s);
+          setReveal({});
+          setTimeout(() => { setReveal(null); setState(resolveCombat(s, {})); }, 1600);
           return;
         }
         setState(endTurn(s));
@@ -151,7 +155,12 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
     setMode({ kind: 'idle' });
     if (s === state) return;
     setState(s);
-    setTimeout(() => setState(resolveCombat(s, botBlocks(s, 1, rng.current, tier))), 450);
+    // Show who blocks whom and what will happen, then resolve.
+    setTimeout(() => {
+      const blocks = botBlocks(s, 1, rng.current, tier);
+      setReveal(blocks);
+      setTimeout(() => { setReveal(null); setState(resolveCombat(s, blocks)); }, 2300);
+    }, 450);
   };
   const doneBlocking = () => {
     if (mode.kind !== 'block') return;
@@ -161,11 +170,42 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
   };
   const doEndTurn = () => { setMode({ kind: 'idle' }); apply(endTurn(state)); };
 
+  // Auto end turn once nothing is left to do (not in the tutorial fight, which teaches the button).
+  const noMovesLeft = myTurn && !state.result && !me.hand.some((c) => (c.type === 'land' ? canPlayLand(state, 0, c) : canCast(state, 0, c)))
+    && !me.units.some((u) => canUseSpecial(state, u))
+    && (me.attacked || !me.units.some((u) => canAttackWith(state, u)));
+  useEffect(() => {
+    if (!noMovesLeft || setup.tutorial || mode.kind !== 'idle' || inspect || reveal) return;
+    const t = setTimeout(() => { toast('No moves left, so your turn ends.'); setMode({ kind: 'idle' }); setState((s) => endTurn(s)); }, 1100);
+    return () => clearTimeout(t);
+  }, [noMovesLeft, state, mode.kind, inspect, reveal]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ---------- render helpers ----------
   const coach = setup.tutorial ? matchCoach(state, mode.kind) : null;
   const lastLog = state.log.slice(-2);
   const isAttacker = (u: Unit) => state.phase === 'block' && state.attackers.includes(u.uid);
   const blockOf = (u: Unit) => (mode.kind === 'block' ? Object.entries(mode.blocks).find(([a, b]) => a === u.uid || b === u.uid) : undefined);
+
+  const preview = mode.kind === 'block' ? previewCombat(state, mode.blocks) : reveal ? previewCombat(state, reveal) : null;
+  const pairNo = (u: Unit) => {
+    if (!preview) return 0;
+    const i = preview.pairs.filter((p) => p.blocker).findIndex((p) => p.attacker === u.uid || p.blocker === u.uid);
+    return i + 1;
+  };
+  const outcome = (u: Unit) => {
+    if (preview) {
+      const p = preview.pairs.find((x) => x.attacker === u.uid || x.blocker === u.uid);
+      if (!p) return null;
+      if (preview.dies.has(u.uid)) return <span className="unit-outcome ko">KO</span>;
+      if (!p.blocker) return <span className="unit-outcome hit">Hits {p.face}</span>;
+      return <span className="unit-outcome ok">Lives</span>;
+    }
+    if (mode.kind === 'attack' && mode.picked.includes(u.uid)) {
+      const risk = attackRisk(state, u);
+      return <span className={`unit-outcome ${risk === 'safe' ? 'ok' : risk === 'trade' ? 'trade' : 'ko'}`}>{risk === 'safe' ? 'Safe' : risk === 'trade' ? 'Trade' : 'Risky'}</span>;
+    }
+    return null;
+  };
 
   const renderUnit = (u: Unit) => {
     const selectable =
@@ -173,7 +213,7 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
       (mode.kind === 'attack' && u.owner === 0 && canAttackWith(state, u)) ||
       (mode.kind === 'block' && ((u.owner === 0 && !u.tapped) || (u.owner === 1 && isAttacker(u) && !!mode.blocker)));
     const picked = (mode.kind === 'attack' && mode.picked.includes(u.uid)) || (mode.kind === 'block' && mode.blocker === u.uid);
-    const pairing = blockOf(u);
+    const pairing = blockOf(u) || (reveal && pairNo(u) > 0);
     return (
       <button key={u.uid} className={`unit ${u.tapped ? 'tapped' : ''} ${selectable ? 'selectable' : ''} ${picked ? 'picked' : ''} ${isAttacker(u) ? 'attacking' : ''} ${pairing ? 'paired' : ''}`} onClick={() => tapUnit(u)}>
         <Art card={u.card} />
@@ -181,7 +221,28 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
         {!SPECIALS[u.card.special].passive && <span className={`unit-special ${u.usedSpecial ? 'used' : ''}`}><Icon name="icon-special" emoji="✨" size={14} /></span>}
         <StatPair power={unitPower(state, u)} defense={unitDefense(state, u)} damage={u.damage} />
         <span className="unit-name">{creatureOf(u.card).name}</span>
+        {pairNo(u) > 0 && <span className="unit-pairno">{pairNo(u)}</span>}
+        {outcome(u)}
       </button>
+    );
+  };
+
+  const piles = (side: Side) => {
+    const s = state.sides[side];
+    const top = s.grave[s.grave.length - 1];
+    return (
+      <div className="piles">
+        <div className="pile deck" key={`d${s.deck.length}`} title="Deck">
+          <img src="icons/icon-192.png" alt="Deck" draggable={false} />
+          <span className="pile-label">Deck</span>
+          <span className="pile-n">{s.deck.length}</span>
+        </div>
+        <button type="button" className={`pile grave ${top ? 'bump' : 'empty'}`} key={`g${s.grave.length}`} onClick={() => setShowGrave(side)} title="Graveyard">
+          {top && <Art card={top} />}
+          <span className="pile-label">Grave</span>
+          <span className="pile-n">{s.grave.length}</span>
+        </button>
+      </div>
     );
   };
 
@@ -201,12 +262,15 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
     );
   };
 
+  const legend = mode.kind === 'attack' ? <div className="risk-legend"><span className="unit-outcome ok">Safe</span> no blocker can KO it <span className="unit-outcome trade">Trade</span> both KO'd <span className="unit-outcome ko">Risky</span> it loses</div> : null;
+
   const prompt =
     state.result ? 'Match over!' :
     state.phase === 'block' && state.active === 1 ? (mode.kind === 'block' && mode.blocker ? 'Now tap the attacker to block it.' : 'They attack! Tap your Mob, then the attacker, to block. Or take the hits.') :
     state.active === 1 ? `${foe.name} is thinking...` :
     mode.kind === 'target' ? mode.label :
-    mode.kind === 'attack' ? 'Tap Mobs to add or remove them from the attack.' :
+    reveal ? 'Combat!' :
+    mode.kind === 'attack' ? `Tap Mobs to add or remove them. Up to ${mode.picked.reduce((n, id) => { const u = me.units.find((x) => x.uid === id); return n + (u ? unitPower(state, u) : 0); }, 0)} damage if nobody blocks.` :
     !me.landPlayed && me.hand.some((c) => c.type === 'land') ? 'Your turn. Play a land, then cast Mobs.' :
     'Your turn. Cast cards, use special moves, or attack.';
 
@@ -221,14 +285,27 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
       <div className="side-info foe">
         <span className="who">{foe.name}</span>
         <span className="life"><Icon name="icon-life" emoji="❤️" size={20} />{foe.life}</span>
-        <span className="muted small">Hand {foe.hand.length} · Deck {foe.deck.length}</span>
+        <span className="muted small">Hand {foe.hand.length}</span>
+        {piles(1)}
       </div>
       {manaRow(1)}
       <div className="board foe-board">{foe.units.map(renderUnit)}{!foe.units.length && <span className="board-empty">No Mobs</span>}</div>
 
       <div className="match-mid" onClick={() => setShowLog(true)}>
         <div className="prompt">{prompt}</div>
-        {lastLog.map((l, i) => <div key={i} className="log-line">{l}</div>)}
+        {legend}
+        {preview ? (
+          <>
+            {preview.pairs.filter((p) => p.blocker).map((p, i) => {
+              const a = state.sides[state.active].units.find((x) => x.uid === p.attacker);
+              const b = state.sides[foeOf(state.active)].units.find((x) => x.uid === p.blocker);
+              if (!a || !b) return null;
+              const res = p.attackerDies && p.blockerDies ? 'both get knocked out' : p.attackerDies ? `${creatureOf(a.card).name} gets knocked out` : p.blockerDies ? `${creatureOf(b.card).name} gets knocked out` : 'nobody gets knocked out';
+              return <div key={p.attacker} className="log-line combat-line"><b className="pairno">{i + 1}</b> {creatureOf(a.card).name} vs {creatureOf(b.card).name}: {res}.</div>;
+            })}
+            <div className="log-line combat-line">{preview.face > 0 ? `${preview.face} damage gets through to ${state.active === 0 ? foe.name : 'you'}.` : 'No damage gets through.'}</div>
+          </>
+        ) : lastLog.map((l, i) => <div key={i} className="log-line">{l}</div>)}
       </div>
 
       <div className="board my-board">{me.units.map(renderUnit)}{!me.units.length && <span className="board-empty">Your Mobs go here</span>}</div>
@@ -236,7 +313,8 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
       <div className="side-info me">
         <span className="who">You</span>
         <span className="life"><Icon name="icon-life" emoji="❤️" size={20} />{me.life}</span>
-        <span className="muted small">Mana {availableMana(me)} · Deck {me.deck.length}</span>
+        <span className="muted small">Mana {availableMana(me)}</span>
+        {piles(0)}
       </div>
 
       <div className="hand-bar">
@@ -286,6 +364,19 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
               <button className="btn ghost" onClick={() => setInspect(null)}>Close</button>
             </div>
             <p className="muted small">{cardText(inspect.card)}</p>
+          </div>
+        </div>
+      )}
+
+      {showGrave !== null && (
+        <div className="modal-bg" onClick={() => setShowGrave(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>{showGrave === 0 ? 'Your graveyard' : `${foe.name}'s graveyard`}</h2>
+            <p className="muted small">Used spells, knocked-out Mobs, and burned or discarded cards end up here. Newest first.</p>
+            {state.sides[showGrave].grave.length ? (
+              <div className="grave-grid">{state.sides[showGrave].grave.slice().reverse().map((c, i) => <CardView key={`${c.id}-${i}`} card={c} size="sm" onClick={() => { setShowGrave(null); setInspect({ card: c }); }} />)}</div>
+            ) : <p>Nothing here yet.</p>}
+            <button className="btn ghost" onClick={() => setShowGrave(null)}>Close</button>
           </div>
         </div>
       )}

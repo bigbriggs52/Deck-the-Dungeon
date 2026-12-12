@@ -8,7 +8,8 @@ import {
 import { Rng, mulberry32, newId, shuffle } from './rng';
 
 export const DECK_SIZE = 30;
-export const MIN_LANDS = 8;
+export const MIN_LANDS = 10;
+export const SUGGESTED_LANDS = 12;
 export const START_LIFE = 20;
 export const OPENING_HAND = 7;
 export const HAND_LIMIT = 10;
@@ -39,6 +40,7 @@ export interface SideState {
   life: number;
   deck: PlayCard[];
   hand: PlayCard[];
+  grave: PlayCard[]; // used spells, knocked-out mobs, burned/discarded cards
   units: Unit[];
   lands: LandUnit[];
   gadgets: GadgetUnit[];
@@ -141,7 +143,7 @@ export function createMatch(opts: {
   const rng = mulberry32(opts.seed);
   const mk = (cards: PlayCard[], name: string): SideState => {
     const { hand, deck } = deal(rng, cards);
-    return { name, life: START_LIFE, deck, hand, units: [], lands: [], gadgets: [], pool: 0, landPlayed: false, attacked: false };
+    return { name, life: START_LIFE, deck, hand, grave: [], units: [], lands: [], gadgets: [], pool: 0, landPlayed: false, attacked: false };
   };
   const sides: [SideState, SideState] = [mk(opts.playerDeck, opts.playerName ?? 'You'), mk(opts.botDeck, opts.botName ?? 'Bot')];
   if (opts.botStartsWith) sides[1].hand.push(opts.botStartsWith);
@@ -318,9 +320,25 @@ function drawCards(state: MatchState, side: Side, n: number) {
       log(state, `${s.name} reached for a card and found nothing. -2 life.`);
       continue;
     }
-    if (s.hand.length >= HAND_LIMIT) { log(state, `${s.name}'s hand is full, so ${cardName(c)} gets burned.`); continue; }
+    if (s.hand.length >= HAND_LIMIT) { log(state, `${s.name}'s hand is full, so ${cardName(c)} gets burned.`); s.grave.push(c); continue; }
     s.hand.push(c);
   }
+}
+
+/**
+ * Land luck helper: if you have no land in hand and fewer than 5 on the board,
+ * there is a good chance the next card you draw is a land. Stops long land droughts.
+ */
+function smoothLandDraw(state: MatchState, side: Side) {
+  const s = state.sides[side];
+  if (!s.deck.length || s.deck[0].type === 'land') return;
+  if (s.lands.length >= 5 || s.hand.some((c) => c.type === 'land')) return;
+  const i = s.deck.findIndex((c) => c.type === 'land');
+  if (i < 0) return;
+  const r = nextRng(state);
+  if (r() >= 0.6) return;
+  const [land] = s.deck.splice(i, 1);
+  s.deck.unshift(land);
 }
 
 function newUnit(card: MobCard, owner: Side): Unit {
@@ -328,9 +346,10 @@ function newUnit(card: MobCard, owner: Side): Unit {
   return { uid: newId('u'), card, owner, power, defense, damage: 0, tempPower: 0, tempDefense: 0, mimic: null, tapped: false, sick: true, usedSpecial: false, grown: 0 };
 }
 
-function removeUnit(state: MatchState, u: Unit) {
+function removeUnit(state: MatchState, u: Unit, toGrave = true) {
   const s = state.sides[u.owner];
   s.units = s.units.filter((x) => x.uid !== u.uid);
+  if (toGrave) s.grave.push(u.card);
 }
 
 /** Remove anything with damage at or above its Defense. Handles Last Words. */
@@ -369,9 +388,10 @@ function checkWinner(state: MatchState) {
 }
 
 function bounceUnit(state: MatchState, u: Unit) {
-  removeUnit(state, u);
+  removeUnit(state, u, false);
   const s = state.sides[u.owner];
   if (s.hand.length < HAND_LIMIT) s.hand.push(u.card);
+  else s.grave.push(u.card);
   log(state, `${creatureOf(u.card).name} goes back to ${s.name}'s hand.`);
 }
 
@@ -412,6 +432,7 @@ export function castCard(prev: MatchState, side: Side, cardId: string, target?: 
     const t = spellOf(card);
     const tu = target ? findUnit(state, target) : undefined;
     log(state, `${s.name} used ${t.name}.`);
+    s.grave.push(card);
     switch (t.effect) {
       case 'buffOne': if (tu) tu.power += n; break;
       case 'buffWeakest': {
@@ -463,7 +484,7 @@ export function useSpecial(prev: MatchState, uid: string, target?: string): Matc
         const r = nextRng(state);
         const i = Math.floor(r() * foe.hand.length);
         log(state, `${foe.name} discarded ${cardName(foe.hand[i])}.`);
-        foe.hand.splice(i, 1);
+        foe.grave.push(...foe.hand.splice(i, 1));
       }
       break;
     }
@@ -496,6 +517,46 @@ export function canBlockWith(state: MatchState, u: Unit): boolean {
 }
 
 /** blocks: attacker uid -> blocker uid. Each blocker can block one attacker. */
+export interface CombatPreview {
+  pairs: { attacker: string; blocker: string | null; attackerDies: boolean; blockerDies: boolean; face: number }[];
+  face: number; // total damage to the defending player
+  dies: Set<string>;
+}
+/** What combat would do with these blocks, without changing anything. Used to show outcomes. */
+export function previewCombat(state: MatchState, blocks: Record<string, string>): CombatPreview {
+  const used = new Set<string>();
+  const out: CombatPreview = { pairs: [], face: 0, dies: new Set() };
+  for (const aid of state.attackers) {
+    const a = findUnit(state, aid);
+    if (!a) continue;
+    const bid = blocks[aid];
+    const b = bid && !used.has(bid) ? findUnit(state, bid) : undefined;
+    const ap = unitPower(state, a);
+    if (b && !b.tapped) {
+      used.add(b.uid);
+      const attackerDies = a.damage + unitPower(state, b) >= unitDefense(state, a);
+      const blockerDies = b.damage + ap >= unitDefense(state, b);
+      if (attackerDies) out.dies.add(a.uid);
+      if (blockerDies) out.dies.add(b.uid);
+      out.pairs.push({ attacker: a.uid, blocker: b.uid, attackerDies, blockerDies, face: 0 });
+    } else {
+      out.face += ap;
+      out.pairs.push({ attacker: a.uid, blocker: null, attackerDies: false, blockerDies: false, face: ap });
+    }
+  }
+  return out;
+}
+
+/** Before attacking: could any untapped enemy block this Mob and knock it out? */
+export function attackRisk(state: MatchState, u: Unit): 'safe' | 'trade' | 'risky' {
+  const foes = state.sides[foeOf(u.owner)].units.filter((b) => !b.tapped);
+  const hp = unitDefense(state, u) - u.damage;
+  const killers = foes.filter((b) => unitPower(state, b) >= hp);
+  if (!killers.length) return 'safe';
+  // A killer that also dies is a trade; a killer that survives is plain risky.
+  return killers.some((b) => unitPower(state, u) < unitDefense(state, b) - b.damage) ? 'risky' : 'trade';
+}
+
 export function resolveCombat(prev: MatchState, blocks: Record<string, string>): MatchState {
   if (prev.phase !== 'block') return prev;
   const state = clone(prev);
@@ -558,6 +619,7 @@ export function endTurn(prev: MatchState): MatchState {
   s.lands.forEach((l) => { l.tapped = false; });
   s.gadgets.forEach((g) => { g.tapped = false; });
   s.units.forEach((u) => { u.tapped = false; u.sick = false; u.usedSpecial = false; });
+  smoothLandDraw(state, state.active);
   drawCards(state, state.active, 1);
   if (round(state) >= SUDDEN_DEATH_ROUND) {
     s.life -= 2;

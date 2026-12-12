@@ -51,7 +51,7 @@ export function Decks() {
       >
         + New deck
       </button>
-      <p className="tip">A deck is exactly {DECK_SIZE} cards, lands included. Lands are free and unlimited. Around 10 to 12 lands (about a third) works well. Each story fight has a rarity point limit, shown on the fight.</p>
+      <p className="tip">A deck is exactly {DECK_SIZE} cards, lands included. Lands are free and unlimited. Around 12 lands works well (at least 10). Each story fight has a rarity point limit, shown on the fight.</p>
     </div>
   );
 }

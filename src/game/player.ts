@@ -2,9 +2,9 @@
 import { CHAPTERS, FightRule, MANAGERS, PACK_PRICE, RENAMED_CREATURES, SPARKS_PER_FIGHT, SPELLS, SpeciesId, SPECIES_LIST, TAP_UPGRADE, RarityId } from './data';
 import {
   Card, MAX_CARD_LEVEL, MAX_PLAYER_LEVEL, MobCard, cardCost, cardSpecies, creatureOf, mergeMobs, mobStats, rarityPoints,
-  recycleValue, rollMob, rollPack, upgradeCost,
+  recycleValue, rollMob, totalCost, rollPack, upgradeCost,
 } from './cards';
-import { DECK_SIZE, DeckList, landCount } from './match';
+import { DECK_SIZE, DeckList, SUGGESTED_LANDS, landCount } from './match';
 import { Rng, newId } from './rng';
 
 export const SAVE_KEY = 'deck-the-dungeon-save-v2';
@@ -15,6 +15,7 @@ export interface Deck { id: string; name: string; cardIds: string[]; lands: Part
 
 export interface PlayerState {
   version: 2;
+  landFix12?: boolean; // older decks were moved up to 12 lands
   name: string;
   coins: number; // earned in story mode, buys packs
   hype: number; // earned by the tapper, buys tapper level-ups
@@ -47,8 +48,8 @@ export function newPlayer(rng: Rng, now = Date.now()): PlayerState {
   const spells = [spellCard('banana-peel'), spellCard('touch-grass'), spellCard('suspicious-burrito')];
   const rock: Card = { id: newId(), type: 'gadget', template: 'pet-rock', rarity: 0 };
   const collection: Card[] = [...goblins, ...humans, ...spells, rock];
-  const deckCards = [...goblins.slice(0, 10), ...humans.slice(0, 8), spells[0], spells[1]];
-  const deck: Deck = { id: newId('d'), name: 'Starter Deck', cardIds: deckCards.map((c) => c.id), lands: { goblin: 5, human: 5 } };
+  const deckCards = [...goblins.slice(0, 9), ...humans.slice(0, 7), spells[0], spells[1]];
+  const deck: Deck = { id: newId('d'), name: 'Starter Deck', cardIds: deckCards.map((c) => c.id), lands: { goblin: 6, human: 6 } };
   return {
     version: 2, name: 'Contestant', coins: 0, hype: 0, sparks: START_SPARKS, dust: 0, tapLevel: 0, managers: {},
     lastSeen: now, level: 1, xp: 0, collection, decks: [deck], activeDeck: deck.id, storyBeaten: [],
@@ -201,7 +202,7 @@ export function autoBuild(p: PlayerState, rule?: FightRule, base?: Deck): Deck {
     pool = pool.filter((c) => { const s = cardSpecies(c); return !s || keep.includes(s); });
   }
   // Mostly Mobs, a few others, each picked by strength while leaving room in the budget.
-  const target = 20;
+  const target = DECK_SIZE - SUGGESTED_LANDS;
   const sorted = pool.slice().sort((a, b) => cardScore(b) - cardScore(a));
   const chosen: Card[] = [];
   let pts = 0;
@@ -272,7 +273,20 @@ export function load(rng: Rng): PlayerState {
       const p = JSON.parse(raw) as PlayerState;
       if (p.version === 2) {
         const collection = p.collection.map((c) => (c.type === 'mob' && RENAMED_CREATURES[c.creature] ? { ...c, creature: RENAMED_CREATURES[c.creature] } : c));
-        return { ...newPlayer(rng), ...p, collection };
+        const out: PlayerState = { ...newPlayer(rng), ...p, collection };
+        if (!out.landFix12) {
+          // Decks used to run 10 lands, which caused land droughts. Move older decks up to 12.
+          out.decks = out.decks.map((d) => {
+            if (landCount(d.lands) >= SUGGESTED_LANDS) return d;
+            const cards = deckCards(out, d);
+            const keepN = Math.max(0, Math.min(cards.length, DECK_SIZE - SUGGESTED_LANDS));
+            const drop = new Set(cards.slice().sort((a, b) => totalCost(b) - totalCost(a)).slice(0, cards.length - keepN).map((c) => c.id));
+            const kept = cards.filter((c) => !drop.has(c.id));
+            return { ...d, cardIds: kept.map((c) => c.id), lands: suggestLands(kept, DECK_SIZE - kept.length) };
+          });
+          out.landFix12 = true;
+        }
+        return out;
       }
     }
   } catch {

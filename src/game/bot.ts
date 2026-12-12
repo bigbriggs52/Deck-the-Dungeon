@@ -23,13 +23,13 @@ export const BOT_TIER_TEXT: Record<BotTier, string> = {
 };
 const OOPS: Record<BotTier, number> = { 1: 0.3, 2: 0.15, 3: 0.08, 4: 0.03 };
 
-/** Build a bot deck: 10 lands and 20 cards, kept under the fight's rarity budget. */
+/** Build a bot deck: 12 lands and 18 cards, kept under the fight's rarity budget. */
 export function buildBotDeck(rng: Rng, level: number, opts: { species?: SpeciesId[]; budget?: number; maxRarity?: RarityId } = {}): DeckList {
   const species = opts.species?.length ? opts.species : [pick(rng, SPECIES_LIST), pick(rng, SPECIES_LIST)];
   const cardLevel = Math.min(10, 1 + Math.floor((level - 1) / 3));
   const luck = Math.max(1, level * 2);
   const cards: Card[] = [];
-  for (let i = 0; i < 17; i++) {
+  for (let i = 0; i < 15; i++) {
     const m = rollMob(rng, luck, { species: pick(rng, species), maxRarity: opts.maxRarity });
     m.level = cardLevel;
     cards.push(m);
@@ -53,7 +53,7 @@ export function buildBotDeck(rng: Rng, level: number, opts: { species?: SpeciesI
   let given = 0;
   const entries = [...counts.entries()].sort((a, b) => b[1] - a[1]);
   entries.forEach(([s, n], i) => {
-    const share = i === entries.length - 1 ? 10 - given : Math.max(1, Math.round((10 * n) / total));
+    const share = i === entries.length - 1 ? 12 - given : Math.max(1, Math.round((12 * n) / total));
     lands[s] = share;
     given += share;
   });
