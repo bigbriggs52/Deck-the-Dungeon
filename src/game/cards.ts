@@ -1,7 +1,7 @@
 // Card generation: every card is 5 rolls of 1-99. The rolls pick its parts and set its rarity.
 import {
-  CREATURES, CREATURE_BY_ID, Creature, GADGETS, GADGET_BY_ID, GadgetTemplate, QUIRKS, QuirkId, RARITIES, RarityId,
-  SPECIALS, SPECIES, SPECIES_LIST, SPELLS, SPELL_BY_ID, SpecialId, SpeciesId, SpellTemplate, TITLES, spellText,
+  ABILITIES, AbilityId, CONSUMABLES, CONSUMABLE_BY_ID, CREATURES, CREATURE_BY_ID, ConsumableTemplate, Creature,
+  QUIRKS, QuirkId, RARITIES, RarityId, SPECIES, SPECIES_LIST, SpeciesId, TITLES, consumableText,
 } from './data';
 import { Rng, defaultRng, newId, randInt } from './rng';
 
@@ -16,19 +16,20 @@ export interface MobCard {
   rarity: RarityId;
   level: number;
   dustSpent: number;
-  special: SpecialId;
+  ability: AbilityId;
   quirk: QuirkId;
   title: string;
+  history?: string[];
 }
-export interface SpellCard { id: string; type: 'spell'; template: string; rarity: RarityId }
-export interface GadgetCard { id: string; type: 'gadget'; template: string; rarity: RarityId }
-/** Lands are free and unlimited, so they never sit in the collection. They only exist inside a match. */
-export interface LandCard { id: string; type: 'land'; species: SpeciesId; rarity: 0 }
 
-export type Card = MobCard | SpellCard | GadgetCard;
-export type PlayCard = Card | LandCard;
+export interface ConsumableCard {
+  id: string;
+  type: 'consumable';
+  template: string;
+  rarity: RarityId;
+}
 
-export interface ManaCost { generic: number; species: SpeciesId | null; pips: number }
+export type Card = MobCard | ConsumableCard;
 
 /** Hot zone starts at 90+ and widens to 80+ at max player level. */
 export function hotZone(playerLevel: number): number {
@@ -45,7 +46,7 @@ function roll(rng: Rng) {
   return randInt(rng, 1, 99);
 }
 
-/** Make rolls that land exactly on a target rarity (used for merges). */
+/** Make rolls that land exactly on a target rarity (used for merges and guaranteed pulls). */
 export function rollsForRarity(rng: Rng, rarity: RarityId, playerLevel: number): number[] {
   const hz = hotZone(playerLevel);
   const slots = [0, 1, 2, 3, 4].sort(() => rng() - 0.5).slice(0, rarity);
@@ -57,127 +58,100 @@ export function mobFromRolls(rolls: number[], playerLevel: number, forcedSpecies
   const pool = CREATURES.filter((c) => c.species === species);
   const creature = pool[Math.floor(((rolls[1] - 1) / 99) * pool.length)];
   const rarity = rarityFromRolls(rolls, playerLevel);
+  // Title: rarer cards reach further into the fancy end of the list.
   const tierSpan = Math.floor(TITLES.length / 6);
   const titleIdx = Math.min(TITLES.length - 1, rarity * tierSpan + Math.floor(((rolls[2] - 1) / 99) * (tierSpan + 4)));
-  const pool2 = SPECIES[species].specials;
-  const special = pool2[Math.floor(((rolls[3] - 1) / 99) * pool2.length)];
+  const abilityPool = SPECIES[species].abilities;
+  const ability = abilityPool[Math.floor(((rolls[3] - 1) / 99) * abilityPool.length)];
   const quirk = QUIRKS[Math.floor(((rolls[4] - 1) / 99) * QUIRKS.length)].id;
-  return { id: newId(), type: 'mob', creature: creature.id, rolls, rarity, level: 1, dustSpent: 0, special, quirk, title: TITLES[titleIdx] };
+  return {
+    id: newId(), type: 'mob', creature: creature.id, rolls, rarity, level: 1, dustSpent: 0,
+    ability, quirk, title: TITLES[titleIdx],
+  };
 }
 
-export function rollMob(rng: Rng = defaultRng, playerLevel = 1, opts: { minRarity?: RarityId; maxRarity?: RarityId; species?: SpeciesId } = {}): MobCard {
+export function rollMob(rng: Rng = defaultRng, playerLevel = 1, opts: { minRarity?: RarityId; species?: SpeciesId } = {}): MobCard {
   let rolls = [roll(rng), roll(rng), roll(rng), roll(rng), roll(rng)];
-  const r = rarityFromRolls(rolls, playerLevel);
-  if (opts.minRarity !== undefined && r < opts.minRarity) rolls = rollsForRarity(rng, opts.minRarity, playerLevel);
-  if (opts.maxRarity !== undefined && r > opts.maxRarity) rolls = rollsForRarity(rng, opts.maxRarity, playerLevel);
+  if (opts.minRarity !== undefined && rarityFromRolls(rolls, playerLevel) < opts.minRarity) {
+    rolls = rollsForRarity(rng, opts.minRarity, playerLevel);
+  }
   return mobFromRolls(rolls, playerLevel, opts.species);
 }
 
-function rollRarity(rng: Rng, playerLevel: number): RarityId {
-  return rarityFromRolls([roll(rng), roll(rng), roll(rng), roll(rng), roll(rng)], playerLevel);
+export function rollConsumable(rng: Rng = defaultRng, playerLevel = 1, minRarity: RarityId = 0): ConsumableCard {
+  const t = CONSUMABLES[Math.floor(rng() * CONSUMABLES.length)];
+  const rolls = [roll(rng), roll(rng), roll(rng), roll(rng), roll(rng)];
+  const rarity = Math.max(minRarity, rarityFromRolls(rolls, playerLevel)) as RarityId;
+  return { id: newId(), type: 'consumable', template: t.id, rarity };
 }
 
-export function rollSpell(rng: Rng = defaultRng, playerLevel = 1): SpellCard {
-  return { id: newId(), type: 'spell', template: SPELLS[Math.floor(rng() * SPELLS.length)].id, rarity: rollRarity(rng, playerLevel) };
-}
-export function rollGadget(rng: Rng = defaultRng, playerLevel = 1): GadgetCard {
-  return { id: newId(), type: 'gadget', template: GADGETS[Math.floor(rng() * GADGETS.length)].id, rarity: rollRarity(rng, playerLevel) };
+/** 75% Mobs, 25% consumables. */
+export function rollCard(rng: Rng = defaultRng, playerLevel = 1, minRarity: RarityId = 0): Card {
+  return rng() < 0.75 ? rollMob(rng, playerLevel, { minRarity }) : rollConsumable(rng, playerLevel, minRarity);
 }
 
-/** 72% Mobs, 20% spells, 8% gadgets. */
-export function rollCard(rng: Rng = defaultRng, playerLevel = 1): Card {
-  const r = rng();
-  return r < 0.72 ? rollMob(rng, playerLevel) : r < 0.92 ? rollSpell(rng, playerLevel) : rollGadget(rng, playerLevel);
+export function rollPack(rng: Rng = defaultRng, playerLevel = 1, guarantee: RarityId = 2): Card[] {
+  const cards = Array.from({ length: 5 }, () => rollCard(rng, playerLevel));
+  if (!cards.some((c) => c.rarity >= guarantee)) {
+    cards[4] = rng() < 0.8 ? rollMob(rng, playerLevel, { minRarity: guarantee }) : rollConsumable(rng, playerLevel, guarantee);
+  }
+  return cards.sort((a, b) => a.rarity - b.rarity); // rarest last for the reveal
 }
 
-/** A pack is 5 cards with no guaranteed rarity: good pulls are earned by luck and level. */
-export function rollPack(rng: Rng = defaultRng, playerLevel = 1): Card[] {
-  return Array.from({ length: 5 }, () => rollCard(rng, playerLevel)).sort((a, b) => a.rarity - b.rarity);
+// ---- Stats ----
+export function creatureOf(card: MobCard): Creature {
+  return CREATURE_BY_ID[card.creature];
+}
+export function templateOf(card: ConsumableCard): ConsumableTemplate {
+  return CONSUMABLE_BY_ID[card.template];
 }
 
-// ---- Lookups ----
-export function creatureOf(card: MobCard): Creature { return CREATURE_BY_ID[card.creature]; }
-export function spellOf(card: SpellCard): SpellTemplate { return SPELL_BY_ID[card.template]; }
-export function gadgetOf(card: GadgetCard): GadgetTemplate { return GADGET_BY_ID[card.template]; }
-
-/** Special-move strength: grows with rarity, plus 1 at level 5 and level 10. */
-export function specialMagnitude(card: MobCard): number {
+/** Ability strength: grows with rarity, plus 1 at level 5 and level 10. */
+export function abilityMagnitude(card: MobCard): number {
   return 1 + Math.floor(card.rarity / 2) + (card.level >= 5 ? 1 : 0) + (card.level >= 10 ? 1 : 0);
 }
 
-/** Base Power and Defense. Rarity adds or removes stat points; levels add 1 at 4, 7 and 10. */
-export function mobStats(card: MobCard): { power: number; defense: number } {
+export function mobBasePower(card: MobCard): number {
   const c = creatureOf(card);
-  const total = c.power + 1 - SPECIALS[card.special].tax + RARITIES[card.rarity].statBonus + Math.floor((card.level - 1) / 3);
-  let power = Math.max(0, Math.round(total * SPECIES[c.species].attackShare));
-  let defense = Math.max(1, total - power);
-  if (card.quirk === 'tough') power++;
-  if (card.quirk === 'sturdy') defense++;
-  return { power, defense };
+  const tax = ABILITIES[card.ability].tax;
+  const p = c.power - tax + card.rarity + Math.floor(card.level / 2) + (card.quirk === 'tough' ? 1 : 0);
+  return Math.max(0, p);
 }
 
-export function cardCost(card: PlayCard): ManaCost {
-  if (card.type === 'land') return { generic: 0, species: null, pips: 0 };
-  if (card.type === 'spell') return { generic: spellOf(card).cost, species: null, pips: 0 };
-  if (card.type === 'gadget') return { generic: gadgetOf(card).cost, species: null, pips: 0 };
-  const c = creatureOf(card);
-  const pips = c.cost >= 4 ? 2 : 1;
-  let generic = c.cost - pips;
-  if (card.quirk === 'thrifty' && generic > 0) generic--;
-  return { generic, species: c.species, pips };
-}
-export function totalCost(card: PlayCard): number {
-  const c = cardCost(card);
-  return c.generic + c.pips;
+export function cardCost(card: Card): number {
+  return card.type === 'mob' ? creatureOf(card).cost : templateOf(card).cost;
 }
 
-/** Rarity points this card uses up in a fight's budget. Lands are free. */
-export function rarityPoints(card: PlayCard): number {
-  return card.type === 'land' ? 0 : RARITIES[card.rarity].points;
+export function consumableMagnitude(card: ConsumableCard): number {
+  const t = templateOf(card);
+  return t.base + Math.floor(card.rarity / 2);
 }
 
-export function spellMagnitude(card: SpellCard): number {
-  return spellOf(card).base + Math.floor((card.rarity + 1) / 2);
+export function cardName(card: Card): string {
+  return card.type === 'mob' ? creatureOf(card).name : templateOf(card).name;
 }
 
-export function cardName(card: PlayCard): string {
-  if (card.type === 'land') return SPECIES[card.species].land.name;
-  if (card.type === 'mob') return creatureOf(card).name;
-  return card.type === 'spell' ? spellOf(card).name : gadgetOf(card).name;
+export function cardEmoji(card: Card): string {
+  return card.type === 'mob' ? creatureOf(card).emoji : templateOf(card).emoji;
 }
-export function cardEmoji(card: PlayCard): string {
-  if (card.type === 'land') return SPECIES[card.species].emoji;
-  if (card.type === 'mob') return creatureOf(card).emoji;
-  return card.type === 'spell' ? spellOf(card).emoji : gadgetOf(card).emoji;
-}
-export function cardSpecies(card: PlayCard): SpeciesId | null {
-  if (card.type === 'land') return card.species;
+
+export function cardSpecies(card: Card): SpeciesId | null {
   return card.type === 'mob' ? creatureOf(card).species : null;
 }
-export function cardKind(card: PlayCard): string {
-  return card.type === 'mob' ? 'Mob' : card.type === 'spell' ? 'Spell' : card.type === 'gadget' ? 'Gadget' : 'Land';
-}
-export function cardText(card: PlayCard): string {
-  if (card.type === 'land') return `Land. Tap for 1 ${SPECIES[card.species].name.replace(/s$/, '')} mana. You can play one land per turn.`;
-  if (card.type === 'spell') return spellText(spellOf(card), spellMagnitude(card));
-  if (card.type === 'gadget') {
-    const g = gadgetOf(card);
-    return `Gadget. Tap for ${g.makes} mana of any species.${card.rarity === 0 ? ' Comes out tapped.' : ''}`;
-  }
-  const sp = SPECIALS[card.special];
-  const parts = [`${sp.name}${sp.passive ? '' : ` (${sp.cost} mana)`}: ${sp.text(specialMagnitude(card))}`];
+
+export function cardText(card: Card): string {
+  if (card.type === 'consumable') return consumableText(templateOf(card), consumableMagnitude(card));
+  const parts = [ABILITIES[card.ability].text(abilityMagnitude(card))];
   const q = QUIRKS.find((x) => x.id === card.quirk);
   if (q && q.text) parts.push(q.text);
   return parts.join(' ');
 }
-export function cardFlavor(card: PlayCard): string {
-  if (card.type === 'land') return SPECIES[card.species].land.flavor;
-  if (card.type === 'mob') return creatureOf(card).flavor;
-  return card.type === 'spell' ? spellOf(card).flavor : gadgetOf(card).flavor;
+
+export function cardFlavor(card: Card): string {
+  return card.type === 'mob' ? creatureOf(card).flavor : templateOf(card).flavor;
 }
-/** Art file name under public/art/. */
-export function artKey(card: PlayCard): string {
-  if (card.type === 'land') return SPECIES[card.species].land.id;
+
+export function artKey(card: Card): string | null {
   return card.type === 'mob' ? card.creature : card.template;
 }
 
@@ -187,10 +161,11 @@ export function upgradeCost(card: MobCard): number {
   return Math.round(10 * Math.pow(card.level, 1.6) * (1 + card.rarity * 0.5));
 }
 
-/** Dust for recycling a card. */
+/** Dust for recycling a Mob, or Coins for a consumable. */
 export function recycleValue(card: Card): number {
   const base = RARITIES[card.rarity].dust;
-  return card.type === 'mob' ? base + Math.floor(card.dustSpent * 0.5) : base;
+  if (card.type === 'consumable') return base * 4; // coins
+  return base + Math.floor(card.dustSpent * 0.5);
 }
 
 /** Keep roll: 20% + up to 40%, tilted toward the top at higher player levels. */
@@ -213,10 +188,11 @@ export function mergeMobs(cards: MobCard[], rng: Rng, playerLevel: number): Merg
   const keep = mergeKeepRoll(rng, playerLevel);
   const keptLevels = Math.round(cards.reduce((s, c) => s + (c.level - 1), 0) * keep);
   card.level = Math.min(MAX_CARD_LEVEL, 1 + keptLevels);
+  // Rarity is a property of the rolls; force it in case the hot zone moved.
   card.rarity = target;
   return { card, keep, keptLevels };
 }
 
-export function isMob(c: PlayCard): c is MobCard {
+export function isMob(c: Card): c is MobCard {
   return c.type === 'mob';
 }
