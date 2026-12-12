@@ -20,11 +20,19 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    {
+      // version.json lets the game ask "is there a newer build?" (never cached by the service worker).
+      name: 'version-file',
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: BUILD, commit: gitSha() }) });
+      },
+    },
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icons/*.png', 'icons/*.svg'],
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,webp,json}'],
+        globIgnores: ['**/version.json'],
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
       },
       manifest: {

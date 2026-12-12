@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { SUGGESTION_URL } from '../config';
-import { BUILD, buildLabel, deviceId, makeSaveCode, readSaveCode } from '../game/device';
+import { BUILD, buildLabel, checkForUpdate, deviceId, makeSaveCode, readSaveCode } from '../game/device';
 import type { PlayerState } from '../game/player';
 import { useStore } from './store';
 
@@ -12,6 +12,14 @@ export function Settings({ onClose }: { onClose: () => void }) {
   const [idea, setIdea] = useState('');
   const [sending, setSending] = useState(false);
   const [sure, setSure] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const doCheck = async () => {
+    setChecking(true);
+    const res = await checkForUpdate();
+    if (res.status === 'latest') { toast(`You're on the newest version (build ${res.latest}).`, 'good'); setChecking(false); }
+    else if (res.status === 'offline') { toast("Couldn't reach the server. Check your connection.", 'bad'); setChecking(false); }
+    else toast(`Updating to build ${res.latest}... the game will restart.`, 'good');
+  };
   const dev = deviceId();
 
   const copy = async (text: string, what: string) => {
@@ -86,6 +94,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
         <section>
           <h3>About</h3>
           <div className="about-row"><span>Game version</span><b>{buildLabel()}</b></div>
+          <button className="btn" disabled={checking} onClick={doCheck}>{checking ? 'Checking...' : 'Check for update'}</button>
           <div className="about-row"><span>Device ID</span><b onClick={() => copy(dev, 'Device ID')}>{dev}</b></div>
           {sure
             ? <button className="btn danger" onClick={reset}>Yes, erase everything</button>

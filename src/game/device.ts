@@ -61,3 +61,20 @@ export async function readSaveCode(code: string, rng: Rng): Promise<{ player: Pl
     return null;
   }
 }
+
+/** Ask the server for the newest build. If it's newer, fetch it and reload. */
+export async function checkForUpdate(): Promise<{ status: 'latest' | 'updating' | 'offline'; latest?: string }> {
+  try {
+    const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!r.ok) throw new Error(String(r.status));
+    const { build } = (await r.json()) as { build: string };
+    if (build === BUILD.number) return { status: 'latest', latest: build };
+    const reg = await navigator.serviceWorker?.getRegistration();
+    await reg?.update().catch(() => undefined);
+    // The service worker reloads the page when the new build is ready; reload anyway as a fallback.
+    setTimeout(() => location.reload(), 4000);
+    return { status: 'updating', latest: build };
+  } catch {
+    return { status: 'offline' };
+  }
+}
