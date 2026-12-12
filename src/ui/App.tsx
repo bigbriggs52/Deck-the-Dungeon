@@ -1,3 +1,5 @@
+import { Settings } from './Settings';
+import { buildLabel } from '../game/device';
 import { useState } from 'react';
 import { botTier, BOT_TIER_TEXT } from '../game/bot';
 import { hotZone } from '../game/cards';
@@ -22,9 +24,10 @@ const TABS = [
 type TabId = (typeof TABS)[number]['id'];
 
 export function App() {
-  const { player, toasts, welcomeBack, dismissWelcome, reset } = useStore();
+  const { player, toasts, welcomeBack, dismissWelcome } = useStore();
   const [tab, setTab] = useState<TabId>('home');
   const [menu, setMenu] = useState(false);
+  const [settings, setSettings] = useState(false);
   const need = xpToNext(player.level);
 
   return (
@@ -75,6 +78,8 @@ export function App() {
         </div>
       )}
 
+      {settings && <Settings onClose={() => setSettings(false)} />}
+
       {menu && (
         <div className="modal-bg" onClick={() => setMenu(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -95,8 +100,9 @@ export function App() {
               <div><b>{player.stats.packs}</b><span>Packs</span></div>
               <div><b>{player.stats.merges}</b><span>Merges</span></div>
             </div>
-            <p className="muted small">Your progress saves on this device. Trading, gifting and PvP arrive with online accounts in a future update.</p>
-            <ResetButton onReset={reset} />
+            <p className="muted small">Your progress saves on this device. Use Settings to move it to another one. Trading, gifting and PvP arrive with online accounts in a future update.</p>
+            <button className="btn" onClick={() => { setMenu(false); setSettings(true); }}>Settings, suggestions and save transfer</button>
+            <p className="muted small center-text">{buildLabel()}</p>
             <button className="btn ghost" onClick={() => setMenu(false)}>Close</button>
           </div>
         </div>
@@ -105,9 +111,3 @@ export function App() {
   );
 }
 
-function ResetButton({ onReset }: { onReset: () => void }) {
-  const [sure, setSure] = useState(false);
-  return sure
-    ? <button className="btn danger" onClick={onReset}>Yes, erase everything</button>
-    : <button className="btn ghost" onClick={() => setSure(true)}>Reset save…</button>;
-}

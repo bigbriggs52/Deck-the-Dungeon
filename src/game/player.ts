@@ -375,8 +375,21 @@ export function load(rng: Rng): PlayerState {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (raw) {
-      const p = JSON.parse(raw) as PlayerState;
-      if (p.version === 2) {
+      const p = fromSaveObject(JSON.parse(raw), rng);
+      if (p) return p;
+    }
+  } catch {
+    // corrupt save: start fresh
+  }
+  return newPlayer(rng);
+}
+
+/** Turn a parsed save (from this device or a save code) into a current PlayerState, or null if it isn't one. */
+export function fromSaveObject(raw: unknown, rng: Rng): PlayerState | null {
+  const p = raw as PlayerState;
+  {
+    {
+      if (p && typeof p === 'object' && p.version === 2 && Array.isArray(p.collection) && Array.isArray(p.decks)) {
         const collection = p.collection.map((c) => (c.type === 'mob' && RENAMED_CREATURES[c.creature] ? { ...c, creature: RENAMED_CREATURES[c.creature] } : c));
         const out: PlayerState = { ...newPlayer(rng), ...p, collection };
         if (!out.landFix12) {
@@ -394,11 +407,10 @@ export function load(rng: Rng): PlayerState {
         return out;
       }
     }
-  } catch {
-    // corrupt save: start fresh
   }
-  return newPlayer(rng);
+  return null;
 }
+export const SAVE_STORAGE_KEY = SAVE_KEY;
 export function save(p: PlayerState) {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(p)); } catch { /* storage full or blocked */ }
 }

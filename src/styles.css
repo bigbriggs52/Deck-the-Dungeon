@@ -375,3 +375,10 @@ select, input { font: inherit; }
 .auto-merge p { margin: 6px 0; }
 .auto-merge-row { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 3px 0; }
 .merge-warn { background: #3a1620; border: 1px solid var(--bad); border-radius: 12px; padding: 8px 10px; margin-bottom: 10px; font-size: 13px; }
+
+/* ---- settings ---- */
+.settings section { border-top: 1px solid var(--line); padding: 10px 0; display: flex; flex-direction: column; gap: 8px; }
+.settings h3 { margin: 0; font-size: 15px; }
+.settings textarea { width: 100%; box-sizing: border-box; background: var(--panel2); color: inherit; border: 1px solid var(--line); border-radius: 10px; padding: 8px; font: inherit; font-size: 13px; resize: vertical; }
+.about-row { display: flex; justify-content: space-between; font-size: 13px; }
+.center-text { text-align: center; }

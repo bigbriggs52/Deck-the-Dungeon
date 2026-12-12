@@ -1,10 +1,23 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { execSync } from 'node:child_process';
+
+// Build number = GitHub Actions run number on deploys, "dev" locally.
+function gitSha(): string {
+  if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA.slice(0, 7);
+  try { return execSync('git rev-parse --short HEAD').toString().trim(); } catch { return 'local'; }
+}
+const BUILD = process.env.GITHUB_RUN_NUMBER ?? 'dev';
 
 // Relative base so the build works at https://<user>.github.io/<repo>/ whatever the repo's casing.
 export default defineConfig({
   base: './',
+  define: {
+    __BUILD__: JSON.stringify(BUILD),
+    __COMMIT__: JSON.stringify(gitSha()),
+    __BUILD_DATE__: JSON.stringify(new Date().toISOString().slice(0, 10)),
+  },
   plugins: [
     react(),
     VitePWA({

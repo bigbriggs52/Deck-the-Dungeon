@@ -1,5 +1,5 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { PlayerState, collectIdle, idleRate, load, save } from '../game/player';
+import { PlayerState, collectIdle, idleRate, load, save, SAVE_STORAGE_KEY } from '../game/player';
 
 interface Toast { id: number; text: string; kind?: 'good' | 'bad' | 'info' }
 
@@ -59,7 +59,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 2600);
   }, []);
   const reset = useCallback(() => {
-    localStorage.clear();
+    localStorage.removeItem(SAVE_STORAGE_KEY);
     location.reload();
   }, []);
 
