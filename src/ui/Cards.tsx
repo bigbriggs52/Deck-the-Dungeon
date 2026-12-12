@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { RARITIES, SPECIES, SPECIES_LIST, SpeciesId } from '../game/data';
 import { totalCost } from '../game/cards';
 import { Card, MAX_CARD_LEVEL, MobCard, cardFlavor, cardName, cardSpecies, cardText, recycleValue, upgradeCost } from '../game/cards';
-import { mergeCards, recycleCards, upgradeCard } from '../game/player';
+import { CARDS_PER_DECK, autoMerge, mergeCards, mergeSafety, planAutoMerge, recycleCards, refillDecks, upgradeCard } from '../game/player';
 import { CardView } from './CardView';
 import { PackOpening } from './Shop';
 import { fmt, useStore } from './store';
@@ -51,10 +51,23 @@ export function Cards() {
     });
   };
 
+  const autoPlan = useMemo(() => (mode === 'merge' ? planAutoMerge(player) : null), [mode, player]);
+  const safety = useMemo(() => (mode === 'merge' && selected.length === 5 ? mergeSafety(player, selected) : null), [mode, player, selected]);
+
+  const doAutoMerge = () => {
+    const res = autoMerge(player, Math.random);
+    if (!res.cards.length) { toast('Nothing is safe to merge right now.', 'bad'); return; }
+    update(() => res.state);
+    setSelected([]);
+    setReveal(res.cards);
+    toast(`Auto-merged ${res.cards.length} time${res.cards.length > 1 ? 's' : ''}. Your decks were topped back up.`, 'good');
+  };
+
   const doMerge = () => {
+    if (safety && !safety.ok) { toast(`Not a good idea: you would not have enough cards left for "${safety.blocks[0]}".`, 'bad'); return; }
     const res = mergeCards(player, selected, Math.random);
     if (!res) { toast('Pick 5 Mobs of the same rarity.', 'bad'); return; }
-    update(() => res.state);
+    update(() => refillDecks(res.state));
     setSelected([]);
     setMode('browse');
     setReveal([res.card]);
@@ -108,7 +121,7 @@ export function Cards() {
           {mode === 'merge' ? (
             <>
               <span>{selected.length}/5 selected{selected.length ? ` · ${RARITIES[player.collection.find((c) => c.id === selected[0])!.rarity].name} → ${RARITIES[Math.min(5, player.collection.find((c) => c.id === selected[0])!.rarity + 1)].name}` : ''}</span>
-              <button className="btn" disabled={selected.length !== 5} onClick={doMerge}>Merge!</button>
+              <button className="btn" disabled={selected.length !== 5 || (safety !== null && !safety.ok)} onClick={doMerge}>Merge!</button>
             </>
           ) : (
             <>
@@ -116,6 +129,35 @@ export function Cards() {
               <button className="btn danger" disabled={!selected.length} onClick={doRecycle}>Recycle</button>
             </>
           )}
+        </div>
+      )}
+      {mode === 'merge' && safety && !safety.ok && (
+        <div className="merge-warn">
+          <b>This merge is blocked.</b> You would not have {CARDS_PER_DECK} cards left for {safety.blocks.length > 1 ? `${safety.blocks.length} fights, like` : ''} "{safety.blocks[0]}". A deck is 30 cards: about 12 free lands plus {CARDS_PER_DECK} of your own.
+        </div>
+      )}
+      {mode === 'merge' && autoPlan && (
+        <div className="auto-merge">
+          <div className="auto-merge-head">
+            <b>Auto-merge</b>
+            <button className="btn small" disabled={!autoPlan.plan.length} onClick={doAutoMerge}>{autoPlan.plan.length ? `Merge all safe (${autoPlan.plan.length})` : 'Nothing safe yet'}</button>
+          </div>
+          <p className="muted small">Merges 5 Mobs of the same species and rarity, lowest level first. It never merges cards you still need to build a full deck for practice or any story fight you haven't beaten.</p>
+          {(() => {
+            const rows = new Map<string, { n: number; rarity: number; species: SpeciesId }>();
+            autoPlan.plan.forEach((x) => { const k = `${x.rarity}|${x.species}`; const e = rows.get(k); rows.set(k, { n: (e?.n ?? 0) + 1, rarity: x.rarity, species: x.species }); });
+            return [...rows.values()].map((x) => (
+              <div key={`${x.rarity}${x.species}`} className="auto-merge-row good">
+                <Icon name={`species-${x.species}`} emoji={SPECIES[x.species].emoji} size={18} /> {x.n * 5} {RARITIES[x.rarity].name} {SPECIES[x.species].name} → {x.n} {RARITIES[x.rarity + 1].name}
+              </div>
+            ));
+          })()}
+          {autoPlan.held.map((h) => (
+            <div key={`h${h.rarity}${h.species}`} className="auto-merge-row muted">
+              <Icon name={`species-${h.species}`} emoji={SPECIES[h.species].emoji} size={18} /> {h.count} {RARITIES[h.rarity].name} {SPECIES[h.species].name}: held back, needed for "{h.fight}"
+            </div>
+          ))}
+          {!autoPlan.plan.length && !autoPlan.held.length && <div className="auto-merge-row muted">No species has 5 Mobs of the same rarity yet.</div>}
         </div>
       )}
       <div className="card-grid">

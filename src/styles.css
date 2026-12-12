@@ -368,3 +368,10 @@ select, input { font: inherit; }
 .unit-pairno { position: absolute; left: 2px; top: 18px; }
 .risk-legend { font-size: 10px; color: var(--muted); margin-top: 2px; }
 .combat-line { color: #fff; font-weight: 700; }
+
+/* ---- auto-merge ---- */
+.auto-merge { background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin-bottom: 10px; }
+.auto-merge-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.auto-merge p { margin: 6px 0; }
+.auto-merge-row { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 3px 0; }
+.merge-warn { background: #3a1620; border: 1px solid var(--bad); border-radius: 12px; padding: 8px 10px; margin-bottom: 10px; font-size: 13px; }

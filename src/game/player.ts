@@ -4,7 +4,7 @@ import {
   Card, MAX_CARD_LEVEL, MAX_PLAYER_LEVEL, MobCard, cardCost, cardSpecies, creatureOf, mergeMobs, mobStats, rarityPoints,
   recycleValue, rollMob, totalCost, rollPack, upgradeCost,
 } from './cards';
-import { DECK_SIZE, DeckList, SUGGESTED_LANDS, landCount } from './match';
+import { DECK_SIZE, DeckList, SUGGESTED_LANDS, deckProblems, fightProblems, landCount } from './match';
 import { Rng, newId } from './rng';
 
 export const SAVE_KEY = 'deck-the-dungeon-save-v2';
@@ -141,6 +141,111 @@ export function mergeCards(p: PlayerState, ids: string[], rng: Rng): { state: Pl
   };
   const xp = addXp(base, 25);
   return { state: xp.state, card: res.card, keep: res.keep, levelsGained: xp.levelsGained };
+}
+
+// ---------- merge safety + auto-merge ----------
+/** Own cards a full deck needs (lands are free): 30 minus 12 lands. */
+export const CARDS_PER_DECK = DECK_SIZE - SUGGESTED_LANDS;
+
+/** Can the collection make a full-strength deck for this fight (or practice when no rule)? */
+function canFillDeck(p: PlayerState, rule?: FightRule): boolean {
+  const d = autoBuild(p, rule);
+  if (d.cardIds.length < CARDS_PER_DECK) return false;
+  const list = deckList(p, d);
+  return !deckProblems(list).length && !(rule && fightProblems(list, rule).length);
+}
+
+/** Fights the player still has to beat, plus practice. */
+function fightsToProtect(p: PlayerState): { name: string; rule?: FightRule }[] {
+  const out: { name: string; rule?: FightRule }[] = [{ name: 'practice and open fights' }];
+  CHAPTERS.forEach((ch, ci) => ch.fights.forEach((f, fi) => { if (!p.storyBeaten.includes(fightKey(ci + 1, fi + 1))) out.push({ name: f.name, rule: f }); }));
+  return out;
+}
+
+/** Collection after merging these cards, with a stand-in for the new card. */
+function simulateMerge(p: PlayerState, cards: MobCard[]): PlayerState {
+  const set = new Set(cards.map((c) => c.id));
+  const species = cards.every((c) => creatureOf(c).species === creatureOf(cards[0]).species);
+  const stand: MobCard = { ...cards[0], id: newId('sim'), level: 1, rarity: Math.min(5, cards[0].rarity + 1) as RarityId };
+  // A mixed-species merge can land on any species; assume the worst (it helps no species-only fight).
+  const collection = [...p.collection.filter((c) => !set.has(c.id)), ...(species ? [stand] : [])];
+  return { ...p, collection };
+}
+
+/** Would this merge leave the player unable to build a full deck for something they still need? */
+export function mergeSafety(p: PlayerState, ids: string[]): { ok: boolean; blocks: string[] } {
+  const cards = ids.map((id) => p.collection.find((c) => c.id === id)).filter((c): c is MobCard => !!c && c.type === 'mob');
+  if (cards.length !== 5) return { ok: false, blocks: [] };
+  const after = simulateMerge(p, cards);
+  const blocks = fightsToProtect(p).filter((f) => canFillDeck(p, f.rule) && !canFillDeck(after, f.rule)).map((f) => f.name);
+  return { ok: !blocks.length, blocks };
+}
+
+export interface MergePlanItem { ids: string[]; rarity: RarityId; species: SpeciesId }
+/** Safe merges only: 5 Mobs of the same species and rarity, lowest level first, never one that breaks a deck you still need. */
+export function planAutoMerge(p: PlayerState): { plan: MergePlanItem[]; held: { rarity: RarityId; species: SpeciesId; count: number; fight: string }[] } {
+  let sim = p;
+  const plan: MergePlanItem[] = [];
+  const held: { rarity: RarityId; species: SpeciesId; count: number; fight: string }[] = [];
+  const active = new Set(activeDeck(p).cardIds);
+  for (let guard = 0; guard < 40; guard++) {
+    const groups = new Map<string, MobCard[]>();
+    sim.collection.forEach((c) => {
+      if (c.type !== 'mob' || c.rarity >= 5 || c.id.startsWith('sim')) return;
+      const k = `${c.rarity}|${creatureOf(c).species}`;
+      groups.set(k, [...(groups.get(k) ?? []), c]);
+    });
+    let did = false;
+    for (const [k, list] of [...groups.entries()].sort((a, b) => Number(a[0].split('|')[0]) - Number(b[0].split('|')[0]))) {
+      if (list.length < 5) continue;
+      const pick = list.slice().sort((a, b) => a.level - b.level || Number(active.has(a.id)) - Number(active.has(b.id)) || cardScore(a) - cardScore(b)).slice(0, 5);
+      const safe = mergeSafety(sim, pick.map((c) => c.id));
+      const [r, sp] = k.split('|');
+      if (!safe.ok) {
+        if (!held.some((h) => h.rarity === Number(r) && h.species === sp)) held.push({ rarity: Number(r) as RarityId, species: sp as SpeciesId, count: list.length, fight: safe.blocks[0] });
+        continue;
+      }
+      plan.push({ ids: pick.map((c) => c.id), rarity: Number(r) as RarityId, species: sp as SpeciesId });
+      sim = simulateMerge(sim, pick);
+      did = true;
+      break;
+    }
+    if (!did) break;
+  }
+  // Groups that were safe at first but got held later are fine to report only if nothing was planned for them.
+  return { plan, held: held.filter((h) => !plan.some((x) => x.rarity === h.rarity && x.species === h.species)) };
+}
+
+/** Top decks back up to 30 after merges took cards out of them. */
+export function refillDecks(p: PlayerState): PlayerState {
+  const decks = p.decks.map((d) => {
+    const cards = deckCards(p, d);
+    const need = DECK_SIZE - landCount(d.lands) - cards.length;
+    if (need <= 0) return d;
+    const have = new Set(d.cardIds);
+    const deckSp = new Set(Object.keys(d.lands));
+    const extra = p.collection
+      .filter((c) => !have.has(c.id) && (!cardSpecies(c) || deckSp.has(cardSpecies(c)!)))
+      .sort((a, b) => cardScore(b) - cardScore(a))
+      .slice(0, need);
+    return { ...d, cardIds: [...d.cardIds.filter((id) => p.collection.some((c) => c.id === id)), ...extra.map((c) => c.id)] };
+  });
+  return { ...p, decks };
+}
+
+export function autoMerge(p: PlayerState, rng: Rng): { state: PlayerState; cards: MobCard[]; levelsGained: number } {
+  const { plan } = planAutoMerge(p);
+  let state = p;
+  const cards: MobCard[] = [];
+  let levelsGained = 0;
+  for (const item of plan) {
+    const res = mergeCards(state, item.ids, rng);
+    if (!res) continue;
+    state = res.state;
+    cards.push(res.card);
+    levelsGained += res.levelsGained;
+  }
+  return { state: refillDecks(state), cards, levelsGained };
 }
 
 // ---------- decks ----------

@@ -6,7 +6,7 @@ import {
   createMatch, deckProblems, fightProblems, toPlayCards, endTurn, resolveCombat, playLand, castCard, canAfford, MatchState,
 } from '../match';
 import { buildBotDeck, botTurn, botBlocks, BotTier } from '../bot';
-import { newPlayer, activeDeck, deckList, autoBuild, buyPack, tap, buyTapUpgrade, battleReward, applyBattle, fightUnlocked, recycleCards, addXp } from '../player';
+import { newPlayer, activeDeck, deckList, autoBuild, buyPack, tap, buyTapUpgrade, battleReward, applyBattle, fightUnlocked, recycleCards, addXp, planAutoMerge, autoMerge, mergeSafety, CARDS_PER_DECK } from '../player';
 
 describe('cards', () => {
   it('hot zone widens from 90 to 80', () => {
@@ -151,5 +151,22 @@ describe('player', () => {
     const r = recycleCards(p, [p.collection[0].id]);
     expect(r.dust).toBeGreaterThan(0);
     expect(addXp(p, 1000).state.level).toBeGreaterThan(1);
+  });
+  it('auto-merge refuses merges that would break a deck, and merges spares', () => {
+    const rng = mulberry32(9);
+    const p = newPlayer(rng);
+    // Starter has exactly enough goblins and humans for the species-only fights: no safe merges.
+    expect(planAutoMerge(p).plan.length).toBe(0);
+    const gobs = p.collection.filter((c) => c.type === 'mob' && c.rarity === 0 && c.id && (c as MobCard).creature && true) as MobCard[];
+    expect(mergeSafety(p, gobs.slice(0, 5).map((c) => c.id)).ok).toBe(false);
+    // Give 15 spare common goblins: some merges become safe, and every deck stays full.
+    const extra = Array.from({ length: 15 }, () => { const m = rollMob(rng, 1, { species: 'goblin', maxRarity: 0 }); m.rarity = 0; return m; });
+    const rich = { ...p, collection: [...p.collection, ...extra] };
+    const plan = planAutoMerge(rich).plan;
+    expect(plan.length).toBeGreaterThan(0);
+    const res = autoMerge(rich, rng);
+    expect(res.cards.length).toBe(plan.length);
+    expect(deckList(res.state, activeDeck(res.state)).cards.length).toBeGreaterThanOrEqual(CARDS_PER_DECK);
+    expect(planAutoMerge(res.state).plan.length).toBe(0);
   });
 });
