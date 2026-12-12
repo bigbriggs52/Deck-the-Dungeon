@@ -1,212 +1,329 @@
-import { useMemo, useState } from 'react';
-import { CHAPTERS, MAP_BY_ID } from '../game/data';
-import { Card, cardText } from '../game/cards';
-import { chooseBotPlays } from '../game/bot';
+import { useEffect, useRef, useState } from 'react';
+import { SPECIALS, SPECIES, SPECIES_LIST } from '../game/data';
+import { PlayCard, cardName, cardText, creatureOf } from '../game/cards';
+import { botBlocks, botTier, botTurn, botMain } from '../game/bot';
 import {
-  MatchState, Play as PlayT, TURNS, canPlay, effectiveCost, isHiddenFrom, isMapRevealed, mapLeader, mapPower, mojoLeft,
-  resolveTurn, retreat, unitPower,
+  MatchState, Side, TargetInfo, Unit, availableMana, canAttackWith, canBlockWith, canCast, canPlayLand, canUseSpecial,
+  castCard, concede, declareAttack, endTurn, playLand, resolveCombat, round, specialTargets, spellTargets, unitDefense,
+  unitPower, useSpecial,
 } from '../game/match';
 import { BattleReward, applyBattle, battleReward } from '../game/player';
 import jokes from '../content/jokes.json';
-import { Art, CardView } from './CardView';
+import { Art, CardView, CostPips, StatPair } from './CardView';
 import type { MatchSetup } from './Play';
 import { useStore } from './store';
-import { MATCH_COACH } from './Tutorial';
-import { Icon, uiImage } from './Icon';
+import { matchCoach } from './Tutorial';
+import { Icon } from './Icon';
+
+type Mode =
+  | { kind: 'idle' }
+  | { kind: 'target'; info: TargetInfo; source: { spell: string } | { special: string }; label: string }
+  | { kind: 'attack'; picked: string[] }
+  | { kind: 'block'; blocker: string | null; blocks: Record<string, string> };
+
+const BOT_DELAY = 650;
 
 export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => void }) {
   const { player, update, toast } = useStore();
   const [state, setState] = useState<MatchState>(setup.state);
-  const [pending, setPending] = useState<PlayT[]>([]);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [events, setEvents] = useState<string[]>(setup.state.lastEvents);
-  const [inspect, setInspect] = useState<Card | null>(null);
+  const [mode, setMode] = useState<Mode>({ kind: 'idle' });
+  const [inspect, setInspect] = useState<{ card: PlayCard; unit?: Unit; fromHand?: boolean } | null>(null);
   const [showLog, setShowLog] = useState(false);
-  const [reward, setReward] = useState<{ r: BattleReward; outcome: string; line: string } | null>(null);
-  const [confirmRetreat, setConfirmRetreat] = useState(false);
-  const [coachHidden, setCoachHidden] = useState(0);
+  const [reward, setReward] = useState<{ r: BattleReward; won: boolean; line: string } | null>(null);
+  const [confirmQuit, setConfirmQuit] = useState(false);
+  const [coachOff, setCoachOff] = useState<string | null>(null);
+  const rng = useRef(Math.random);
+  const tier = botTier(setup.botLevel);
+  const finished = useRef(false);
 
-  const hand = state.sides[0].hand;
-  const mojo = mojoLeft(state, 0, pending);
-  const pendingIds = new Set(pending.map((p) => p.cardId));
+  const me = state.sides[0];
+  const foe = state.sides[1];
+  const myTurn = state.active === 0 && state.phase === 'main';
 
-  const finishMatch = (s: MatchState) => {
-    if (!s.result) return;
-    const won = s.result.winner === 0;
-    const outcome = s.result.retreated === 0 ? 'retreat' : s.result.winner === 'draw' ? 'draw' : won ? 'win' : 'loss';
-    const storyClear = setup.mode === 'story' && won && setup.battle === 5;
-    const r = battleReward(player, outcome, setup.mode, Math.random, storyClear);
-    const advance = setup.mode === 'story' && won && setup.chapter === player.storyProgress.chapter && setup.battle === player.storyProgress.battle;
+  // Finish once.
+  useEffect(() => {
+    if (!state.result || finished.current) return;
+    finished.current = true;
+    const won = state.result.winner === 0;
+    const r = battleReward(player, won, setup.mode, Math.random, setup.chapter, setup.fight);
     let gained = 0;
-    update((p) => { const res = applyBattle(p, r, won, advance); gained = res.levelsGained; return res.state; });
-    setTimeout(() => { if (gained) toast(`Level up! The bots just got a little smarter, and your luck got better.`, 'good'); }, 50);
-    const lines = outcome === 'win' ? jokes.winLines : outcome === 'draw' ? jokes.drawLines : jokes.lossLines;
-    setReward({ r, outcome, line: lines[Math.floor(Math.random() * lines.length)] });
-  };
+    update((p) => { const res = applyBattle(p, r, won, setup.mode, setup.chapter, setup.fight); gained = res.levelsGained; return res.state; });
+    setTimeout(() => { if (gained) toast('Level up! Your pack luck just got better.', 'good'); }, 50);
+    const lines = won ? jokes.winLines : state.result.winner === 'draw' ? jokes.drawLines : jokes.lossLines;
+    setTimeout(() => setReward({ r, won, line: lines[Math.floor(Math.random() * lines.length)] }), 700);
+  }, [state.result]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const tapMap = (i: number) => {
-    if (!selected || state.result) return;
-    const err = canPlay(state, 0, pending, selected, i);
-    if (err) { toast(err, 'bad'); return; }
-    setPending([...pending, { cardId: selected, map: i }]);
-    setSelected(null);
-  };
+  // Bot turn, step by step so the player can follow it.
+  useEffect(() => {
+    if (state.result || state.active !== 1) return;
+    if (state.phase === 'main' && !state.sides[1].attacked) {
+      const t = setTimeout(() => {
+        const s = botTurn(state, 1, rng.current, tier);
+        if (s.phase === 'block') {
+          const canBlock = s.sides[0].units.some((u) => !u.tapped);
+          if (canBlock) { setState(s); setMode({ kind: 'block', blocker: null, blocks: {} }); return; }
+          setState(resolveCombat(s, {}));
+          return;
+        }
+        setState(endTurn(s));
+      }, BOT_DELAY);
+      return () => clearTimeout(t);
+    }
+    if (state.phase === 'main' && state.sides[1].attacked) {
+      const t = setTimeout(() => {
+        const s = botMain(state, 1, rng.current, tier); // spend leftover mana after combat
+        setState(s.phase === 'main' ? endTurn(s) : s);
+      }, BOT_DELAY);
+      return () => clearTimeout(t);
+    }
+  }, [state, tier]);
 
-  const endTurn = () => {
-    const botPlays = chooseBotPlays(state, 1, setup.botLevel, Math.random);
-    const next = resolveTurn(state, [pending, botPlays]);
+  const apply = (next: MatchState) => {
+    if (next === state) return false;
     setState(next);
-    setPending([]);
-    setSelected(null);
-    setEvents(next.lastEvents);
-    if (next.result) finishMatch(next);
+    return true;
   };
 
-  const doRetreat = () => {
-    const next = retreat(state, 0);
-    setState(next);
-    finishMatch(next);
+  // ---------- taps ----------
+  const tapHand = (c: PlayCard) => {
+    if (state.result) return;
+    if (c.type === 'land' && canPlayLand(state, 0, c)) { apply(playLand(state, 0, c.id)); return; }
+    setInspect({ card: c, fromHand: true });
   };
 
-  const chapter = setup.chapter !== undefined ? CHAPTERS[setup.chapter] : null;
-  const title = setup.tutorial ? 'Tutorial Battle' : chapter ? `${chapter.name.split(':')[0]} · ${setup.battle === 5 ? 'BOSS' : `Battle ${(setup.battle ?? 0) + 1}`}` : `Practice · Bot Lv${setup.botLevel}`;
+  const cast = (c: PlayCard) => {
+    setInspect(null);
+    const info = spellTargets(state, 0, c);
+    if (info.kind !== 'none') { setMode({ kind: 'target', info, source: { spell: c.id }, label: `Pick ${info.kind === 'enemyMob' ? 'an enemy' : 'one of your'} Mobs for ${cardName(c)}` }); return; }
+    apply(castCard(state, 0, c.id));
+  };
 
-  const selectedCard = useMemo(() => hand.find((c) => c.id === selected) ?? null, [hand, selected]);
+  const special = (u: Unit) => {
+    setInspect(null);
+    const info = specialTargets(state, u);
+    const sp = SPECIALS[u.card.special];
+    if (info.kind !== 'none') { setMode({ kind: 'target', info, source: { special: u.uid }, label: `Pick ${info.kind === 'enemyMob' ? 'an enemy' : 'another of your'} Mobs for ${sp.name}` }); return; }
+    apply(useSpecial(state, u.uid));
+  };
+
+  const tapUnit = (u: Unit) => {
+    if (state.result) return;
+    if (mode.kind === 'target') {
+      if (!mode.info.valid.includes(u.uid)) { toast("That one can't be picked.", 'bad'); return; }
+      const next = 'spell' in mode.source ? castCard(state, 0, mode.source.spell, u.uid) : useSpecial(state, mode.source.special, u.uid);
+      apply(next);
+      setMode({ kind: 'idle' });
+      return;
+    }
+    if (mode.kind === 'attack') {
+      if (u.owner !== 0) { setInspect({ card: u.card, unit: u }); return; }
+      if (!canAttackWith(state, u)) { toast(u.sick ? 'It just came out. It can attack next turn.' : "It can't attack right now.", 'bad'); return; }
+      setMode({ kind: 'attack', picked: mode.picked.includes(u.uid) ? mode.picked.filter((x) => x !== u.uid) : [...mode.picked, u.uid] });
+      return;
+    }
+    if (mode.kind === 'block') {
+      if (u.owner === 0) {
+        if (!canBlockWith(state, u)) { toast('Tapped Mobs cannot block.', 'bad'); return; }
+        // Tapping a blocker that is already assigned removes its block.
+        const assigned = Object.entries(mode.blocks).find(([, b]) => b === u.uid);
+        if (assigned) { const nb = { ...mode.blocks }; delete nb[assigned[0]]; setMode({ ...mode, blocks: nb, blocker: null }); return; }
+        setMode({ ...mode, blocker: mode.blocker === u.uid ? null : u.uid });
+        return;
+      }
+      if (state.attackers.includes(u.uid) && mode.blocker) {
+        setMode({ kind: 'block', blocker: null, blocks: { ...mode.blocks, [u.uid]: mode.blocker } });
+        return;
+      }
+      setInspect({ card: u.card, unit: u });
+      return;
+    }
+    setInspect({ card: u.card, unit: u });
+  };
+
+  const startAttack = () => {
+    const ready = me.units.filter((u) => canAttackWith(state, u));
+    if (!ready.length) { toast('None of your Mobs can attack yet. New Mobs wait a turn.', 'bad'); return; }
+    setMode({ kind: 'attack', picked: ready.map((u) => u.uid) });
+  };
+  const goAttack = () => {
+    if (mode.kind !== 'attack' || !mode.picked.length) { setMode({ kind: 'idle' }); return; }
+    const s = declareAttack(state, 0, mode.picked);
+    setMode({ kind: 'idle' });
+    if (s === state) return;
+    setState(s);
+    setTimeout(() => setState(resolveCombat(s, botBlocks(s, 1, rng.current, tier))), 450);
+  };
+  const doneBlocking = () => {
+    if (mode.kind !== 'block') return;
+    const s = resolveCombat(state, mode.blocks);
+    setMode({ kind: 'idle' });
+    setState(s);
+  };
+  const doEndTurn = () => { setMode({ kind: 'idle' }); apply(endTurn(state)); };
+
+  // ---------- render helpers ----------
+  const coach = setup.tutorial ? matchCoach(state, mode.kind) : null;
+  const lastLog = state.log.slice(-2);
+  const isAttacker = (u: Unit) => state.phase === 'block' && state.attackers.includes(u.uid);
+  const blockOf = (u: Unit) => (mode.kind === 'block' ? Object.entries(mode.blocks).find(([a, b]) => a === u.uid || b === u.uid) : undefined);
+
+  const renderUnit = (u: Unit) => {
+    const selectable =
+      (mode.kind === 'target' && mode.info.valid.includes(u.uid)) ||
+      (mode.kind === 'attack' && u.owner === 0 && canAttackWith(state, u)) ||
+      (mode.kind === 'block' && ((u.owner === 0 && !u.tapped) || (u.owner === 1 && isAttacker(u) && !!mode.blocker)));
+    const picked = (mode.kind === 'attack' && mode.picked.includes(u.uid)) || (mode.kind === 'block' && mode.blocker === u.uid);
+    const pairing = blockOf(u);
+    return (
+      <button key={u.uid} className={`unit ${u.tapped ? 'tapped' : ''} ${selectable ? 'selectable' : ''} ${picked ? 'picked' : ''} ${isAttacker(u) ? 'attacking' : ''} ${pairing ? 'paired' : ''}`} onClick={() => tapUnit(u)}>
+        <Art card={u.card} />
+        {u.sick && u.owner === state.active && <span className="unit-tag">new</span>}
+        {!SPECIALS[u.card.special].passive && <span className={`unit-special ${u.usedSpecial ? 'used' : ''}`}><Icon name="icon-special" emoji="✨" size={14} /></span>}
+        <StatPair power={unitPower(state, u)} defense={unitDefense(state, u)} damage={u.damage} />
+        <span className="unit-name">{creatureOf(u.card).name}</span>
+      </button>
+    );
+  };
+
+  const manaRow = (side: Side) => {
+    const s = state.sides[side];
+    return (
+      <div className="mana-row">
+        {SPECIES_LIST.filter((sp) => s.lands.some((l) => l.species === sp)).map((sp) => {
+          const all = s.lands.filter((l) => l.species === sp).length;
+          const open = s.lands.filter((l) => l.species === sp && !l.tapped).length;
+          return <span key={sp} className={`mana-chip ${open ? '' : 'spent'}`} style={{ borderColor: SPECIES[sp].color }}><Icon name={`species-${sp}`} emoji={SPECIES[sp].emoji} size={16} />{open}/{all}</span>;
+        })}
+        {s.gadgets.length > 0 && <span className="mana-chip any"><Icon name="icon-anymana" emoji="🌈" size={16} />{s.gadgets.filter((g) => !g.tapped).length}/{s.gadgets.length}</span>}
+        {s.pool > 0 && <span className="mana-chip any">+{s.pool} floating</span>}
+        {!s.lands.length && !s.gadgets.length && <span className="muted small">No lands yet</span>}
+      </div>
+    );
+  };
+
+  const prompt =
+    state.result ? 'Match over!' :
+    state.phase === 'block' && state.active === 1 ? (mode.kind === 'block' && mode.blocker ? 'Now tap the attacker to block it.' : 'They attack! Tap your Mob, then the attacker, to block. Or take the hits.') :
+    state.active === 1 ? `${foe.name} is thinking...` :
+    mode.kind === 'target' ? mode.label :
+    mode.kind === 'attack' ? 'Tap Mobs to add or remove them from the attack.' :
+    !me.landPlayed && me.hand.some((c) => c.type === 'land') ? 'Your turn. Play a land, then cast Mobs.' :
+    'Your turn. Cast cards, use special moves, or attack.';
 
   return (
     <div className="match">
       <div className="match-top">
-        <button className="btn small ghost" onClick={() => (state.result ? onExit() : setConfirmRetreat(true))}>{state.result ? 'Exit' : 'Retreat'}</button>
-        <div className="match-title">{title}</div>
-        <div className="turn">Turn {Math.min(state.turn, TURNS)}/{TURNS}</div>
-      </div>
-      <div className="opp-bar">
-        <span>{state.sides[1].name}</span>
-        <span className="muted small">🂠 {state.sides[1].hand.length} in hand</span>
+        <button className="btn small ghost" onClick={() => setConfirmQuit(true)}>Quit</button>
+        <div className="match-title">Round {round(state)} · {state.active === 0 ? 'Your turn' : `${foe.name}'s turn`}</div>
+        <button className="btn small ghost" onClick={() => setShowLog(true)}>Log</button>
       </div>
 
-      <div className="maps">
-        {state.maps.map((m, i) => {
-          const revealed = isMapRevealed(state, i);
-          const def = MAP_BY_ID[m.id];
-          const myPow = mapPower(state, i, 0);
-          const hidden = isHiddenFrom(state, i, 0, 1);
-          const theirPow = hidden ? '?' : mapPower(state, i, 1);
-          const leader = mapLeader(state, i);
-          const myPending = pending.filter((p) => p.map === i).map((p) => hand.find((c) => c.id === p.cardId)!).filter(Boolean);
-          const canDrop = selected ? canPlay(state, 0, pending, selected, i) === null : false;
-          return (
-            <div key={i} className={`map-col ${canDrop ? 'droppable' : ''}`} onClick={() => tapMap(i)}>
-              <div className="slots opp">
-                {Array.from({ length: 4 }).map((_, k) => {
-                  const u = m.units[1][k];
-                  if (!u) return <div key={k} className="slot" />;
-                  if (hidden) return <div key={k} className="slot unit facedown"><Icon name="icon-hidden" emoji="🎥" size={30} /></div>;
-                  return (
-                    <div key={k} className="slot unit" onClick={(e) => { e.stopPropagation(); setInspect(u.card); }}>
-                      <Art card={u.card} /><span className="unit-pow">{unitPower(state, i, u)}</span>
-                    </div>
-                  );
-                })}
-              </div>
-              <div className={`map-tile ${revealed ? '' : 'unrevealed'} ${revealed && uiImage(`map-${m.id}`) ? 'has-art' : ''} ${leader === 0 ? 'lead-me' : leader === 1 ? 'lead-them' : ''}`} style={revealed && uiImage(`map-${m.id}`) ? { backgroundImage: `url(${uiImage(`map-${m.id}`)})` } : undefined}>
-                <div className="map-pow them">{theirPow}</div>
-                <div className="map-name">{revealed ? def.name : `Reveals turn ${i + 1}`}</div>
-                {revealed && <div className="map-text">{m.id === 'mimiccloset' ? `Copying: ${MAP_BY_ID[m.effective].text}` : def.text}</div>}
-                {m.tricks[0] && <div className="trick-flag"><Icon name="icon-trick" emoji="🪤" size={14} /> your Trick</div>}
-                {m.tricks[1] && <div className="trick-flag them"><Icon name="icon-trick" emoji="🪤" size={14} /> enemy Trick</div>}
-                <div className="map-pow me">{myPow}</div>
-              </div>
-              <div className="slots mine">
-                {Array.from({ length: 4 }).map((_, k) => {
-                  const u = m.units[0][k];
-                  if (u) return (
-                    <div key={k} className="slot unit" onClick={(e) => { e.stopPropagation(); setInspect(u.card); }}>
-                      <Art card={u.card} /><span className="unit-pow">{unitPower(state, i, u)}</span>
-                    </div>
-                  );
-                  const pc = myPending[k - m.units[0].length];
-                  if (pc) return (
-                    <div key={k} className="slot unit pending" onClick={(e) => { e.stopPropagation(); setPending(pending.filter((p) => p.cardId !== pc.id)); }}>
-                      <Art card={pc} /><span className="unit-pow">↩</span>
-                    </div>
-                  );
-                  return <div key={k} className="slot" />;
-                })}
-              </div>
-            </div>
-          );
-        })}
+      <div className="side-info foe">
+        <span className="who">{foe.name}</span>
+        <span className="life"><Icon name="icon-life" emoji="❤️" size={20} />{foe.life}</span>
+        <span className="muted small">Hand {foe.hand.length} · Deck {foe.deck.length}</span>
+      </div>
+      {manaRow(1)}
+      <div className="board foe-board">{foe.units.map(renderUnit)}{!foe.units.length && <span className="board-empty">No Mobs</span>}</div>
+
+      <div className="match-mid" onClick={() => setShowLog(true)}>
+        <div className="prompt">{prompt}</div>
+        {lastLog.map((l, i) => <div key={i} className="log-line">{l}</div>)}
       </div>
 
-      <div className="events" onClick={() => setShowLog(true)}>
-        {events.slice(-3).map((e, i) => <div key={i}>{e}</div>)}
-        {!events.length && <div className="muted">Pick a card, then tap a map to play it.</div>}
+      <div className="board my-board">{me.units.map(renderUnit)}{!me.units.length && <span className="board-empty">Your Mobs go here</span>}</div>
+      {manaRow(0)}
+      <div className="side-info me">
+        <span className="who">You</span>
+        <span className="life"><Icon name="icon-life" emoji="❤️" size={20} />{me.life}</span>
+        <span className="muted small">Mana {availableMana(me)} · Deck {me.deck.length}</span>
       </div>
 
       <div className="hand-bar">
-        <div className="mojo">{uiImage('icon-mojo') && <img className="mojo-img" src={uiImage('icon-mojo')!} alt="" />}<span className="mojo-num">{mojo}</span><small>Mojo</small></div>
         <div className="hand">
-          {hand.filter((c) => !pendingIds.has(c.id)).map((c) => {
-            const cheapest = Math.min(...state.maps.map((_, i) => effectiveCost(state, c, i)));
-            return (
-              <CardView key={c.id} card={c} size="sm" selected={selected === c.id} dim={cheapest > mojo}
-                onClick={() => setSelected(selected === c.id ? null : c.id)} />
-            );
+          {me.hand.map((c) => {
+            const playable = myTurn && (c.type === 'land' ? canPlayLand(state, 0, c) : canCast(state, 0, c));
+            return <div key={c.id} className={`hand-card ${playable ? 'playable' : ''}`}><CardView card={c} size="sm" onClick={() => tapHand(c)} /></div>;
           })}
         </div>
-        <button className="btn end-turn" disabled={!!state.result} onClick={endTurn}>{pending.length ? 'Play!' : 'End turn'}</button>
+        <div className="match-actions">
+          {state.phase === 'block' && state.active === 1 && mode.kind === 'block' && (
+            <button className="btn" onClick={doneBlocking}>{Object.keys(mode.blocks).length ? 'Done blocking' : 'No blocks'}</button>
+          )}
+          {myTurn && mode.kind === 'idle' && !me.attacked && me.units.some((u) => canAttackWith(state, u)) && <button data-tut="attack" className="btn" onClick={startAttack}><Icon name="tab-play" emoji="⚔️" size={18} /> Attack</button>}
+          {myTurn && mode.kind === 'attack' && <><button className="btn" onClick={goAttack}>Go ({mode.picked.length})</button><button className="btn ghost small" onClick={() => setMode({ kind: 'idle' })}>Cancel</button></>}
+          {myTurn && mode.kind === 'target' && <button className="btn ghost small" onClick={() => setMode({ kind: 'idle' })}>Cancel</button>}
+          {myTurn && mode.kind === 'idle' && <button data-tut="end" className="btn ghost" onClick={doEndTurn}><Icon name="icon-endturn" emoji="⏳" size={18} /> End turn</button>}
+        </div>
       </div>
-      {setup.tutorial && !state.result && MATCH_COACH[state.turn] && coachHidden !== state.turn && (
-        <div className="coach" onClick={() => setCoachHidden(state.turn)}>
-          <b>Coach:</b> {MATCH_COACH[state.turn]} <span className="muted small">(tap to hide)</span>
+
+      {coach && coach !== coachOff && (
+        <div className="coach" onClick={() => setCoachOff(coach)}>
+          <b>Coach:</b> {coach} <span className="muted small">(tap to hide)</span>
         </div>
       )}
-      {selectedCard && <div className="selected-info">{cardText(selectedCard)} <button className="link" onClick={() => setInspect(selectedCard)}>details</button></div>}
 
       {inspect && (
         <div className="modal-bg" onClick={() => setInspect(null)}>
           <div className="modal center" onClick={(e) => e.stopPropagation()}>
-            <CardView card={inspect} size="lg" />
-            <button className="btn" onClick={() => setInspect(null)}>Close</button>
+            <CardView card={inspect.card} size="lg" />
+            {inspect.unit && <p className="muted small">On the board: {unitPower(state, inspect.unit)} Power, {unitDefense(state, inspect.unit) - inspect.unit.damage} Defense left{inspect.unit.tapped ? ', tapped' : ''}{inspect.unit.sick ? ', just arrived' : ''}.</p>}
+            {inspect.fromHand && inspect.card.type !== 'land' && (
+              <div className="cost-line">Cost: <CostPips card={inspect.card} size={18} /></div>
+            )}
+            <div className="detail-actions">
+              {inspect.fromHand && inspect.card.type !== 'land' && (
+                <button className="btn big" disabled={!myTurn || !canCast(state, 0, inspect.card)} onClick={() => cast(inspect.card)}>
+                  {!myTurn ? 'Wait for your turn' : canCast(state, 0, inspect.card) ? 'Cast it' : 'Not enough mana'}
+                </button>
+              )}
+              {inspect.fromHand && inspect.card.type === 'land' && <p className="muted">{state.sides[0].landPlayed ? 'You already played a land this turn.' : 'Wait for your turn to play it.'}</p>}
+              {inspect.unit && inspect.unit.owner === 0 && !SPECIALS[inspect.unit.card.special].passive && (
+                <button className="btn big" disabled={!canUseSpecial(state, inspect.unit)} onClick={() => special(inspect.unit!)}>
+                  <Icon name="icon-special" emoji="✨" size={18} /> {SPECIALS[inspect.unit.card.special].name} ({SPECIALS[inspect.unit.card.special].cost} mana)
+                </button>
+              )}
+              <button className="btn ghost" onClick={() => setInspect(null)}>Close</button>
+            </div>
+            <p className="muted small">{cardText(inspect.card)}</p>
           </div>
         </div>
       )}
+
       {showLog && (
         <div className="modal-bg" onClick={() => setShowLog(false)}>
-          <div className="modal log" onClick={(e) => e.stopPropagation()}>
-            <h3>Match log</h3>
-            <div className="log-lines">{state.log.slice().reverse().map((l, i) => <div key={i} className={l.startsWith('—') ? 'log-turn' : ''}>{l}</div>)}</div>
-            <button className="btn" onClick={() => setShowLog(false)}>Close</button>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Match log</h2>
+            <div className="log">{state.log.slice().reverse().map((l, i) => <div key={i}>{l}</div>)}</div>
+            <button className="btn ghost" onClick={() => setShowLog(false)}>Close</button>
           </div>
         </div>
       )}
-      {confirmRetreat && !state.result && (
-        <div className="modal-bg" onClick={() => setConfirmRetreat(false)}>
+
+      {confirmQuit && !state.result && (
+        <div className="modal-bg" onClick={() => setConfirmQuit(false)}>
           <div className="modal center" onClick={(e) => e.stopPropagation()}>
-            <h3>Retreat?</h3>
-            <p>You'll lose this match but still get a small reward.</p>
-            <button className="btn danger" onClick={() => { setConfirmRetreat(false); doRetreat(); }}>Retreat</button>
-            <button className="btn ghost" onClick={() => setConfirmRetreat(false)}>Keep fighting</button>
+            <h2>Walk off the stage?</h2>
+            <p>This counts as a loss.{setup.mode === 'story' ? ' The Sparks you spent are gone.' : ''}</p>
+            <button className="btn danger" onClick={() => { setConfirmQuit(false); setMode({ kind: 'idle' }); setState(concede(state, 0)); }}>Quit match</button>
+            <button className="btn ghost" onClick={() => setConfirmQuit(false)}>Keep playing</button>
           </div>
         </div>
       )}
+
       {reward && (
         <div className="modal-bg">
-          <div className="modal center result">
-            <div className="result-emoji">{reward.outcome === 'win' ? <Icon name="icon-trophy" emoji="🏆" size={96} /> : reward.outcome === 'draw' ? <Icon name="icon-draw" emoji="🤝" size={96} /> : <Icon name="icon-defeat" emoji="💀" size={96} />}</div>
-            <h2>{reward.outcome === 'win' ? 'Victory!' : reward.outcome === 'draw' ? 'Draw!' : reward.outcome === 'retreat' ? 'Retreated' : 'Defeat'}</h2>
+          <div className="modal center">
+            <div className="result-emoji">{reward.won ? <Icon name="icon-trophy" emoji="🏆" size={96} /> : state.result?.winner === 'draw' ? <Icon name="icon-draw" emoji="🤝" size={96} /> : <Icon name="icon-defeat" emoji="💀" size={96} />}</div>
+            <h2>{reward.won ? 'Victory!' : state.result?.winner === 'draw' ? 'Draw!' : 'Defeat'}</h2>
             <p className="muted">{reward.line}</p>
-            {state.result && <p>Maps: {state.result.maps[0]} – {state.result.maps[1]}</p>}
             <div className="reward-list">
-              <span><Icon name="icon-coin" emoji="🪙" /> +{reward.r.coins}</span>
-              <span><Icon name="icon-xp" emoji="⭐" /> +{reward.r.xp} XP</span>
-              {reward.r.freeSpins > 0 && <span><Icon name="icon-free-spin" emoji="🎰" /> +{reward.r.freeSpins} free spin</span>}
-              {reward.r.packs.length > 0 && <span><Icon name="icon-pack" emoji="📦" /> Epic pack added to your collection</span>}
+              {reward.r.coins > 0 && <span><Icon name="icon-coin" emoji="🪙" /> +{reward.r.coins}</span>}
+              <span><Icon name="icon-star" emoji="⭐" /> +{reward.r.xp} XP</span>
+              {reward.r.packs.length > 0 && <span><Icon name="icon-pack" emoji="📦" /> Free pack added to your collection</span>}
             </div>
             {reward.r.note.map((n) => <p key={n} className="good">{n}</p>)}
             <button className="btn big" onClick={onExit}>Continue</button>
-            <button className="btn ghost" onClick={() => setReward(null)}>View board</button>
           </div>
         </div>
       )}

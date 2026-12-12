@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { mulberry32 } from '../rng';
-import { hotZone, mergeMobs, rarityFromRolls, rollMob, rollPack, rollsForRarity, MobCard } from '../cards';
-import { createMatch, resolveTurn, deckProblems, TURNS } from '../match';
-import { buildBotDeck, chooseBotPlays } from '../bot';
-import { newPlayer, spin, autoFill, activeDeck, deckCards, recycleCards, upgradeCard, mergeCards, addXp } from '../player';
+import { hotZone, mergeMobs, rarityFromRolls, rollMob, rollPack, rollsForRarity, MobCard, mobStats, cardCost, rarityPoints } from '../cards';
+import { CHAPTERS } from '../data';
+import {
+  createMatch, deckProblems, fightProblems, toPlayCards, endTurn, resolveCombat, playLand, castCard, canAfford, MatchState,
+} from '../match';
+import { buildBotDeck, botTurn, botBlocks, BotTier } from '../bot';
+import { newPlayer, activeDeck, deckList, autoBuild, buyPack, tap, buyTapUpgrade, battleReward, applyBattle, fightUnlocked, recycleCards, addXp } from '../player';
 
 describe('cards', () => {
   it('hot zone widens from 90 to 80', () => {
@@ -13,98 +16,140 @@ describe('cards', () => {
   it('rarity counts hot-zone hits', () => {
     expect(rarityFromRolls([1, 2, 3, 4, 5], 1)).toBe(0);
     expect(rarityFromRolls([90, 2, 95, 4, 99], 1)).toBe(3);
-    expect(rarityFromRolls([85, 85, 85, 85, 85], 50)).toBe(5);
   });
   it('rollsForRarity lands exactly', () => {
     const rng = mulberry32(1);
     for (let r = 0; r <= 5; r++) expect(rarityFromRolls(rollsForRarity(rng, r as 0, 1), 1)).toBe(r);
   });
-  it('packs have 5 cards and a Rare+', () => {
-    const rng = mulberry32(2);
+  it('rarity makes the same mob stronger or weaker', () => {
+    const rng = mulberry32(5);
+    const m = rollMob(rng, 1);
+    const common = mobStats({ ...m, rarity: 0 });
+    const mythic = mobStats({ ...m, rarity: 5 });
+    expect(mythic.power + mythic.defense).toBeGreaterThan(common.power + common.defense + 4);
+    expect(rarityPoints({ ...m, rarity: 0 })).toBe(1);
+    expect(rarityPoints({ ...m, rarity: 5 })).toBe(10);
+  });
+  it('mob costs need species mana', () => {
+    const rng = mulberry32(6);
     for (let i = 0; i < 50; i++) {
-      const p = rollPack(rng, 1);
-      expect(p).toHaveLength(5);
-      expect(p.some((c) => c.rarity >= 2)).toBe(true);
+      const c = cardCost(rollMob(rng, 1));
+      expect(c.species).not.toBeNull();
+      expect(c.pips).toBeGreaterThanOrEqual(1);
     }
+  });
+  it('packs have 5 cards', () => {
+    const rng = mulberry32(2);
+    expect(rollPack(rng, 1)).toHaveLength(5);
   });
   it('merge makes next rarity and keeps 20-60% of levels', () => {
     const rng = mulberry32(3);
-    const cards: MobCard[] = Array.from({ length: 5 }, () => ({ ...rollMob(rng, 1, { minRarity: 2 }), rarity: 2, level: 6 } as MobCard));
-    for (let i = 0; i < 20; i++) {
-      const r = mergeMobs(cards, rng, 1);
-      expect(r.card.rarity).toBe(3);
-      expect(r.keep).toBeGreaterThanOrEqual(0.2);
-      expect(r.keep).toBeLessThanOrEqual(0.6);
-      expect(r.card.level).toBeLessThanOrEqual(10);
-    }
+    const cards: MobCard[] = Array.from({ length: 5 }, () => ({ ...rollMob(rng, 1), rarity: 2, level: 6 } as MobCard));
+    const r = mergeMobs(cards, rng, 1);
+    expect(r.card.rarity).toBe(3);
+    expect(r.keep).toBeGreaterThanOrEqual(0.2);
+    expect(r.keep).toBeLessThanOrEqual(0.6);
   });
 });
 
 describe('match', () => {
-  it('plays a full bot vs bot match to a result', () => {
-    for (let seed = 1; seed <= 30; seed++) {
-      const rng = mulberry32(seed);
-      const a = buildBotDeck(rng, 15);
-      const b = buildBotDeck(rng, 40);
-      expect(deckProblems(a)).toEqual([]);
-      let m = createMatch({ seed, playerDeck: a, botDeck: b, playerLevel: 50 });
-      let guard = 0;
-      while (!m.result && guard++ < 20) {
-        m = resolveTurn(m, [chooseBotPlays(m, 0, 15, rng), chooseBotPlays(m, 1, 40, rng)]);
-      }
-      expect(m.result).not.toBeNull();
-      expect(m.turn).toBe(TURNS + 1);
-    }
+  it('one land per turn and lands pay for mobs', () => {
+    const rng = mulberry32(7);
+    const p = newPlayer(rng);
+    let s = createMatch({ seed: 1, playerDeck: toPlayCards(deckList(p, activeDeck(p))), botDeck: toPlayCards(buildBotDeck(rng, 1, { species: ['goblin'] })), first: 0 });
+    const lands = s.sides[0].hand.filter((c) => c.type === 'land');
+    expect(lands.length).toBeGreaterThanOrEqual(2);
+    s = playLand(s, 0, lands[0].id);
+    const again = playLand(s, 0, lands[1].id);
+    expect(again).toBe(s); // second land refused
+    expect(s.sides[0].lands).toHaveLength(1);
+    expect(canAfford(s.sides[0], { generic: 1, species: null, pips: 0 })).toBe(true);
+    expect(canAfford(s.sides[0], { generic: 1, species: null, pips: 1 })).toBe(false);
   });
-  it('smarter bot wins more often than the level-1 bot', () => {
-    let smartWins = 0;
-    for (let seed = 1; seed <= 60; seed++) {
-      const rng = mulberry32(seed * 7);
-      const deckA = buildBotDeck(rng, 20);
-      const deckB = buildBotDeck(rng, 20);
-      let m = createMatch({ seed, playerDeck: deckA, botDeck: deckB, playerLevel: 50 });
-      while (!m.result) m = resolveTurn(m, [chooseBotPlays(m, 0, 1, rng), chooseBotPlays(m, 1, 45, rng)]);
-      if (m.result!.winner === 1) smartWins++;
+
+  function playOut(seed: number, tierA: BotTier, tierB: BotTier, levelA = 1, levelB = 1): MatchState {
+    const rng = mulberry32(seed);
+    const a = toPlayCards(buildBotDeck(rng, levelA, { budget: 60 }));
+    const b = toPlayCards(buildBotDeck(rng, levelB, { budget: 60 }));
+    let s = createMatch({ seed, playerDeck: a, botDeck: b });
+    for (let guard = 0; guard < 80 && !s.result; guard++) {
+      const side = s.active;
+      const tier = side === 0 ? tierA : tierB;
+      s = botTurn(s, side, rng, tier);
+      if (s.phase === 'block') s = resolveCombat(s, botBlocks(s, (1 - side) as 0 | 1, rng, side === 0 ? tierB : tierA));
+      if (s.result) break;
+      s = endTurn(s);
     }
-    expect(smartWins).toBeGreaterThan(36);
+    return s;
+  }
+
+  it('bot vs bot matches finish in a sensible number of turns', () => {
+    let totalRounds = 0;
+    for (let i = 0; i < 40; i++) {
+      const s = playOut(100 + i, 2, 2);
+      expect(s.result).not.toBeNull();
+      totalRounds += Math.ceil(s.turn / 2);
+    }
+    const avg = totalRounds / 40;
+    expect(avg).toBeGreaterThan(4);
+    expect(avg).toBeLessThan(14);
+  });
+
+  it('smarter bot with better cards usually wins', () => {
+    let wins = 0;
+    for (let i = 0; i < 40; i++) if (playOut(500 + i, 4, 1, 15, 1).result?.winner === 0) wins++;
+    expect(wins).toBeGreaterThan(26);
+  });
+
+  it('cast a mob after playing a matching land', () => {
+    const rng = mulberry32(9);
+    const p = newPlayer(rng);
+    let s = createMatch({ seed: 3, playerDeck: toPlayCards(deckList(p, activeDeck(p))), botDeck: toPlayCards(buildBotDeck(rng, 1)), first: 0 });
+    for (let t = 0; t < 8 && s.sides[0].units.length === 0; t++) {
+      if (s.active === 0) {
+        const land = s.sides[0].hand.find((c) => c.type === 'land');
+        if (land) s = playLand(s, 0, land.id);
+        for (const c of s.sides[0].hand) s = castCard(s, 0, c.id);
+      }
+      s = endTurn(s);
+    }
+    expect(s.sides[0].units.length).toBeGreaterThan(0);
   });
 });
 
 describe('player', () => {
-  it('starter deck is legal and spins work', () => {
-    const rng = mulberry32(9);
-    let p = newPlayer(rng);
-    expect(deckProblems(deckCards(p, activeDeck(p)))).toEqual([]);
-    p = { ...p, coins: 100000 };
-    let packs = 0;
-    for (let i = 0; i < 100; i++) {
-      const r = spin(p, rng)!;
-      packs += r.prize.packs.length;
-      p = r.state;
+  it('starter deck is legal and fits the first fight', () => {
+    const p = newPlayer(mulberry32(4));
+    const d = deckList(p, activeDeck(p));
+    expect(deckProblems(d)).toEqual([]);
+    expect(fightProblems(d, CHAPTERS[0].fights[0])).toEqual([]);
+  });
+  it('auto-build makes a legal deck for every chapter 1 fight', () => {
+    const p = newPlayer(mulberry32(8));
+    for (const rule of CHAPTERS[0].fights) {
+      const d = deckList(p, autoBuild(p, rule));
+      expect(deckProblems(d)).toEqual([]);
+      expect(fightProblems(d, rule)).toEqual([]);
     }
-    expect(packs).toBeGreaterThan(5);
-    expect(p.totalSpins).toBe(100);
   });
-  it('recycle, upgrade, merge, autofill', () => {
-    const rng = mulberry32(10);
-    let p = newPlayer(rng);
-    const mob = p.collection.find((c) => c.type === 'mob') as MobCard;
-    const r = recycleCards(p, [mob.id]);
-    expect(r.state.collection).toHaveLength(24);
-    expect(activeDeck(r.state).cardIds).toHaveLength(24);
-    p = { ...r.state, dust: Object.fromEntries(Object.keys(r.state.dust).map((k) => [k, 99999])) as typeof p.dust };
-    const target = p.collection.find((c) => c.type === 'mob')!;
-    p = upgradeCard(p, target.id)!;
-    expect((p.collection.find((c) => c.id === target.id) as MobCard).level).toBe(2);
-    const five = Array.from({ length: 5 }, () => ({ ...rollMob(rng, 1), rarity: 0 } as MobCard));
-    p = { ...p, collection: [...p.collection, ...five] };
-    const m = mergeCards(p, five.map((c) => c.id), rng)!;
-    expect(m.card.rarity).toBe(1);
-    const filled = autoFill(m.state, activeDeck(m.state));
-    expect(filled.cardIds).toHaveLength(25);
+  it('tapper earns hype, level-ups give sparks, coins only from story', () => {
+    let p = newPlayer(mulberry32(10));
+    for (let i = 0; i < 30; i++) p = tap(p);
+    expect(p.coins).toBe(0);
+    const sparks = p.sparks;
+    p = buyTapUpgrade(p)!.state;
+    expect(p.sparks).toBeGreaterThan(sparks);
+    expect(buyPack(p, mulberry32(1))).toBeNull();
+    const r = battleReward(p, true, 'story', mulberry32(2), 0, 0);
+    expect(r.coins).toBeGreaterThan(100);
+    p = applyBattle(p, r, true, 'story', 0, 0).state;
+    expect(fightUnlocked(p, 0, 1)).toBe(true);
+    expect(battleReward(p, true, 'practice', mulberry32(2)).coins).toBe(0);
   });
-  it('xp levels up', () => {
-    const p = newPlayer(mulberry32(1));
-    expect(addXp(p, 1000).state.level).toBeGreaterThan(3);
+  it('recycle gives dust and xp levels up', () => {
+    const p = newPlayer(mulberry32(11));
+    const r = recycleCards(p, [p.collection[0].id]);
+    expect(r.dust).toBeGreaterThan(0);
+    expect(addXp(p, 1000).state.level).toBeGreaterThan(1);
   });
 });

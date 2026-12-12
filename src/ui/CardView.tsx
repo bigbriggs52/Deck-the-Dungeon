@@ -1,16 +1,14 @@
 import { useState } from 'react';
 import { RARITIES, SPECIES } from '../game/data';
 import { Icon } from './Icon';
-import { Card, artKey, cardCost, cardEmoji, cardName, cardSpecies, cardText, mobBasePower, templateOf } from '../game/cards';
+import { PlayCard, artKey, cardCost, cardEmoji, cardKind, cardName, cardSpecies, cardText, mobStats, rarityPoints } from '../game/cards';
 
-const KIND_LABEL = { gear: 'Gear', snack: 'Snack', trick: 'Trick' } as const;
-
-export function Art({ card, className }: { card: Card; className?: string }) {
+export function Art({ card, className }: { card: PlayCard; className?: string }) {
   const key = artKey(card);
   const [broken, setBroken] = useState(false);
   const species = cardSpecies(card);
   const glow = species ? SPECIES[species].color : '#ffd36b';
-  if (key && !broken) {
+  if (!broken) {
     return <img className={`art ${className ?? ''}`} src={`art/${key}.webp`} alt={cardName(card)} loading="lazy" onError={() => setBroken(true)} draggable={false} />;
   }
   return (
@@ -20,35 +18,56 @@ export function Art({ card, className }: { card: Card; className?: string }) {
   );
 }
 
-export function CardView({ card, power, size = 'md', onClick, selected, dim, badge }: {
-  card: Card;
-  power?: number;
+/** Mana cost: a number for any-species mana plus one species emblem per required species mana. */
+export function CostPips({ card, size = 14 }: { card: PlayCard; size?: number }) {
+  const c = cardCost(card);
+  if (card.type === 'land') return null;
+  return (
+    <span className="cost-pips">
+      {(c.generic > 0 || c.pips === 0) && <span className="cost-generic">{c.generic}</span>}
+      {c.species && Array.from({ length: c.pips }, (_, i) => <Icon key={i} name={`species-${c.species}`} emoji={SPECIES[c.species!].emoji} size={size} />)}
+    </span>
+  );
+}
+
+export function StatPair({ power, defense, damage = 0 }: { power: number; defense: number; damage?: number }) {
+  return (
+    <div className="stat-pair">
+      <span className="stat-p"><Icon name="icon-power" emoji="💪" size={13} />{power}</span>
+      <span className={`stat-d ${damage ? 'hurt' : ''}`}><Icon name="icon-defense" emoji="🛡️" size={13} />{defense - damage}</span>
+    </div>
+  );
+}
+
+export function CardView({ card, size = 'md', onClick, selected, dim, badge, showPoints }: {
+  card: PlayCard;
   size?: 'sm' | 'md' | 'lg';
   onClick?: () => void;
   selected?: boolean;
   dim?: boolean;
   badge?: string;
+  showPoints?: boolean;
 }) {
   const r = RARITIES[card.rarity];
   const species = cardSpecies(card);
-  const isMob = card.type === 'mob';
-  const p = power ?? (isMob ? mobBasePower(card) : undefined);
+  const stats = card.type === 'mob' ? mobStats(card) : null;
   return (
     <button
       type="button"
-      className={`card card-${size} rarity-${card.rarity} ${selected ? 'selected' : ''} ${dim ? 'dim' : ''}`}
-      style={{ ['--rarity' as string]: r.color }}
+      className={`card card-${size} rarity-${card.type === 'land' ? 'land' : card.rarity} ${selected ? 'selected' : ''} ${dim ? 'dim' : ''}`}
+      style={{ ['--rarity' as string]: card.type === 'land' && species ? SPECIES[species].color : r.color }}
       onClick={onClick}
     >
-      <div className="card-cost">{cardCost(card)}</div>
-      {p !== undefined && <div className="card-power">{p}</div>}
-      {isMob && card.level > 1 && <div className="card-level">Lv{card.level}</div>}
+      <div className="card-cost"><CostPips card={card} size={size === 'lg' ? 16 : 12} /></div>
+      {card.type === 'mob' && card.level > 1 && <div className="card-level">Lv{card.level}</div>}
       {badge && <div className="card-badge">{badge === 'deck' ? <Icon name="icon-star" emoji="⭐" size={14} /> : badge}</div>}
+      {showPoints && card.type !== 'land' && <div className="card-points">{rarityPoints(card)}pt</div>}
       <Art card={card} />
+      {stats && <StatPair power={stats.power} defense={stats.defense} />}
       <div className="card-name">{cardName(card)}</div>
       {size !== 'sm' && (
         <div className="card-sub">
-          {card.type === 'consumable' ? `${KIND_LABEL[templateOf(card).kind]} · ${r.name}` : <>{species && <Icon name={`species-${species}`} emoji={SPECIES[species].emoji} size={14} />} {r.name}</>}
+          {species && <Icon name={`species-${species}`} emoji={SPECIES[species].emoji} size={14} />} {cardKind(card)}{card.type !== 'land' ? ` · ${r.name}` : ''}
         </div>
       )}
       {size === 'lg' && <div className="card-text">{cardText(card)}</div>}

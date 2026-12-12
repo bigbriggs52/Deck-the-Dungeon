@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { CHAPTERS } from '../game/data';
-import { BOT_TIER_TEXT, botTier, buildBotDeck, chapterBotLevel } from '../game/bot';
-import { createMatch, deckProblems, MatchState } from '../game/match';
-import { activeDeck, deckCards } from '../game/player';
+import { CHAPTERS, FightRule, RARITIES, SPARKS_PER_FIGHT, SPECIES } from '../game/data';
+import { BOT_TIER_TEXT, botMatchDeck, botTier, bossCard, buildBotDeck } from '../game/bot';
+import { createMatch, deckProblems, fightProblems, MatchState, toPlayCards } from '../game/match';
+import { activeDeck, autoBuild, deckList, fightKey, fightUnlocked, payFight, saveDeck } from '../game/player';
+import { CREATURE_BY_ID } from '../game/data';
 import jokes from '../content/jokes.json';
 import { MatchView } from './MatchView';
 import { currentTutorialStep } from './Tutorial';
@@ -13,53 +14,70 @@ export interface MatchSetup {
   mode: 'practice' | 'story';
   tutorial?: boolean;
   botLevel: number;
-  chapter?: number;
-  battle?: number;
+  chapter: number;
+  fight: number;
   state: MatchState;
 }
 
-const BATTLE_NAMES = ['Warm-up', 'Rookie Rumble', 'Midway Mayhem', 'Plot Twist', 'The Gauntlet', 'BOSS'];
+export function ruleText(rule: FightRule): string[] {
+  const out = [`Rarity points: up to ${rule.budget}`];
+  if (rule.species) out.push(`Only ${rule.species.map((s) => SPECIES[s].name).join(' and ')}`);
+  if (rule.maxRarity !== undefined) out.push(`Nothing above ${RARITIES[rule.maxRarity].name}`);
+  if (rule.maxSpecies) out.push(`At most ${rule.maxSpecies} species`);
+  return out;
+}
 
 export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
-  const { player, toast } = useStore();
+  const { player, update, toast } = useStore();
   const [match, setMatch] = useState<MatchSetup | null>(null);
+  const [prep, setPrep] = useState<{ chapter: number; fight: number } | null>(null);
   const [practiceLevel, setPracticeLevel] = useState(player.level);
+  const tutorialFight = currentTutorialStep(player)?.id === 'battle';
 
-  const deck = deckCards(player, activeDeck(player));
-  const problems = deckProblems(deck);
+  const deck = activeDeck(player);
+  const list = deckList(player, deck);
+  const problems = deckProblems(list);
 
-  const start = (mode: 'practice' | 'story', botLevel: number, chapter?: number, battle?: number, tutorial = false) => {
+  const startStory = (chapter: number, fight: number) => {
+    const rule = CHAPTERS[chapter].fights[fight];
+    const issues = [...deckProblems(list), ...fightProblems(list, rule)];
+    if (issues.length) { toast(issues[0], 'bad'); return; }
+    const free = tutorialFight && chapter === 0 && fight === 0;
+    if (!free && player.sparks < SPARKS_PER_FIGHT) { toast(`You need ${SPARKS_PER_FIGHT} Sparks. Level up your tapper or managers on Home to get more.`, 'bad'); onNavigate('home'); return; }
+    if (!free) update(payFight);
+    const rng = Math.random;
+    const boss = bossCard(rng, rule);
+    const state = createMatch({
+      seed: Math.floor(Math.random() * 2 ** 31), playerDeck: toPlayCards(list), botDeck: botMatchDeck(rng, rule),
+      playerName: 'You', botName: boss ? CREATURE_BY_ID[rule.boss!].name : rule.name.replace(/^.*?: /, ''), botStartsWith: boss,
+      first: free ? 0 : undefined,
+    });
+    setPrep(null);
+    setMatch({ mode: 'story', botLevel: rule.foeLevel, chapter, fight, state, tutorial: free });
+  };
+
+  const startPractice = () => {
     if (problems.length) { toast(problems[0], 'bad'); onNavigate('decks'); return; }
     const rng = Math.random;
-    const ch = chapter !== undefined ? CHAPTERS[chapter] : undefined;
-    const isBoss = battle === 5;
-    const botDeck = buildBotDeck(rng, botLevel, { species: ch?.theme, boss: isBoss ? ch?.boss : undefined });
-    const state = createMatch({
-      seed: Math.floor(Math.random() * 2 ** 31),
-      playerDeck: deck,
-      botDeck,
-      playerLevel: player.level,
-      playerName: 'You',
-      botName: tutorial ? 'Training Dummy' : ch ? (isBoss ? ch.boss.name.split(',')[0] : `${ch.name.split(': ')[1]} Bot`) : `Practice Bot Lv${botLevel}`,
-      fixedMap: ch?.fixedMap,
-    });
-    setMatch({ mode, botLevel, chapter, battle, state, tutorial });
+    const state = createMatch({ seed: Math.floor(Math.random() * 2 ** 31), playerDeck: toPlayCards(list), botDeck: toPlayCards(buildBotDeck(rng, practiceLevel)), botName: `Practice Bot Lv${practiceLevel}` });
+    setMatch({ mode: 'practice', botLevel: practiceLevel, chapter: 0, fight: 0, state });
   };
 
   if (match) return <MatchView setup={match} onExit={() => setMatch(null)} />;
 
-  const prog = player.storyProgress;
+  const prepRule = prep ? CHAPTERS[prep.chapter].fights[prep.fight] : null;
+  const prepIssues = prepRule ? [...problems, ...fightProblems(list, prepRule)] : [];
 
   return (
     <div className="screen play">
-      {currentTutorialStep(player)?.id === 'battle' && (
-        <button data-tut="battle" className="btn big" onClick={() => start('practice', 1, undefined, undefined, true)}>Tutorial Battle</button>
-      )}
+      <div className="sparks-bar">
+        <Icon name="icon-mojo" emoji="⚡" size={22} /> <b>{player.sparks}</b> Sparks · each story fight costs {SPARKS_PER_FIGHT}
+      </div>
       <h3 className="section-title">Story mode</h3>
       <div className="list">
         {CHAPTERS.map((ch, ci) => {
-          const unlocked = ci <= prog.chapter;
-          const done = ci < prog.chapter;
+          const unlocked = fightUnlocked(player, ci, 0);
+          const cleared = player.storyBeaten.includes(fightKey(ci, ch.fights.length - 1));
           return (
             <div key={ch.id} className={`chapter ${unlocked ? '' : 'locked'}`}>
               {uiImage(`chapter-${ch.id}`) && <img className="chapter-banner" src={uiImage(`chapter-${ch.id}`)!} alt="" />}
@@ -68,18 +86,18 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
                   <div className="row-name">{!unlocked && <Icon name="icon-lock" emoji="🔒" size={18} />} {ch.name}</div>
                   <div className="row-detail">{ch.blurb}</div>
                 </div>
-                {done && <span className="badge good">Cleared</span>}
+                {cleared && <span className="badge good">Cleared</span>}
               </div>
               {unlocked && (
-                <div className="battles">
-                  {BATTLE_NAMES.map((b, bi) => {
-                    const beaten = done || bi < prog.battle;
-                    const current = !done && bi === prog.battle;
+                <div className="fights">
+                  {ch.fights.map((f, fi) => {
+                    const open = fightUnlocked(player, ci, fi);
+                    const beaten = player.storyBeaten.includes(fightKey(ci, fi));
+                    const isBoss = fi === ch.fights.length - 1;
                     return (
-                      <button key={b} className={`battle ${beaten ? 'beaten' : ''} ${current ? 'current' : ''} ${bi === 5 ? 'boss' : ''}`} disabled={!beaten && !current}
-                        onClick={() => start('story', chapterBotLevel(ch, bi), ci, bi)}>
-                        <span>{bi === 5 ? <Icon name="icon-crown" emoji="👑" size={22} /> : beaten ? <Icon name="icon-check" emoji="✅" size={22} /> : current ? <Icon name="icon-battle" emoji="⚔️" size={22} /> : '·'}</span>
-                        <small>{b}</small>
+                      <button key={fi} data-tut={ci === 0 && fi === 0 ? 'battle' : undefined} className={`fight ${beaten ? 'beaten' : ''} ${open && !beaten ? 'current' : ''} ${isBoss ? 'boss' : ''}`} disabled={!open} onClick={() => setPrep({ chapter: ci, fight: fi })}>
+                        <span className="fight-icon">{isBoss ? <Icon name="icon-crown" emoji="👑" size={24} /> : beaten ? <Icon name="icon-check" emoji="✅" size={24} /> : open ? <Icon name="icon-battle" emoji="⚔️" size={24} /> : <Icon name="icon-lock" emoji="🔒" size={20} />}</span>
+                        <span className="fight-main"><b>{f.name}</b><small>{ruleText(f).join(' · ')}</small></span>
                       </button>
                     );
                   })}
@@ -90,12 +108,12 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
         })}
       </div>
 
-      <h3 className="section-title">Practice</h3>
+      <h3 className="section-title">Practice <span className="muted">no Sparks needed, no coins earned</span></h3>
       <div className="practice">
         <label>Bot level: <b>{practiceLevel}</b></label>
-        <input type="range" min={1} max={50} value={practiceLevel} onChange={(e) => setPracticeLevel(Number(e.target.value))} />
+        <input type="range" min={1} max={30} value={practiceLevel} onChange={(e) => setPracticeLevel(Number(e.target.value))} />
         <div className="muted small">{BOT_TIER_TEXT[botTier(practiceLevel)]}</div>
-        <button className="btn big" onClick={() => start('practice', practiceLevel)}>Practice match</button>
+        <button className="btn big" onClick={startPractice}>Practice match</button>
       </div>
 
       <h3 className="section-title">PvP</h3>
@@ -103,7 +121,34 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
         <div className="pvp-emoji"><Icon name="icon-pvp" emoji="🥊" size={56} /></div>
         <div>{jokes.pvpComingSoon}</div>
       </div>
-      {problems.length > 0 && <p className="warn">Your active deck isn't ready: {problems[0]}</p>}
+
+      {prep && prepRule && (
+        <div className="modal-bg" onClick={() => setPrep(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>{prepRule.name}</h2>
+            <div className="rules">{ruleText(prepRule).map((r) => <div key={r}>{r}</div>)}</div>
+            <p className="muted">Opponent: {prepRule.foe.map((s) => SPECIES[s].name).join(' and ')}, level {prepRule.foeLevel}. {prepRule.boss ? `Starts with ${CREATURE_BY_ID[prepRule.boss].name} in hand.` : ''}</p>
+            <p>Deck: <b>{deck.name}</b> · {list.cards.length} cards · {list.cards.reduce((s, c) => s + RARITIES[c.rarity].points, 0)} rarity pts</p>
+            {prepIssues.length > 0 && <div className="warn small">{prepIssues.map((x) => <div key={x}>{x}</div>)}</div>}
+            <div className="detail-actions">
+              {prepIssues.length > 0 && (
+                <button className="btn" onClick={() => {
+                  const name = `For ${prepRule.name.replace(/^.*?: /, '')}`.slice(0, 24);
+                  const existing = player.decks.find((x) => x.name === name);
+                  const built = autoBuild(player, prepRule, existing);
+                  const d = { ...built, name };
+                  update((p) => ({ ...saveDeck(p, p.decks.length >= 5 && !existing ? { ...d, id: p.activeDeck } : d), activeDeck: p.decks.length >= 5 && !existing ? p.activeDeck : d.id }));
+                  toast('Built a deck that fits this fight and made it your active deck.', 'good');
+                }}>Auto-build a deck for this fight</button>
+              )}
+              <button className="btn big" disabled={prepIssues.length > 0} onClick={() => startStory(prep.chapter, prep.fight)}>
+                Fight · {tutorialFight && prep.chapter === 0 && prep.fight === 0 ? 'free' : <><Icon name="icon-mojo" emoji="⚡" size={18} /> {SPARKS_PER_FIGHT}</>}
+              </button>
+              <button className="btn ghost" onClick={() => setPrep(null)}>Back</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
