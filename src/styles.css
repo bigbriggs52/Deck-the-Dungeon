@@ -382,3 +382,34 @@ select, input { font: inherit; }
 .settings textarea { width: 100%; box-sizing: border-box; background: var(--panel2); color: inherit; border: 1px solid var(--line); border-radius: 10px; padding: 8px; font: inherit; font-size: 13px; resize: vertical; }
 .about-row { display: flex; justify-content: space-between; font-size: 13px; }
 .center-text { text-align: center; }
+
+/* ---- v3 layout fixes: badges scale with the card, cleaner hand ---- */
+.card, .unit { container-type: inline-size; }
+.stat-pair, .stat-pair.big { display: flex; justify-content: space-between; gap: 2cqw; margin-top: -13cqw; padding: 0 2cqw; font-size: 17cqw; }
+.stat-badge, .stat-pair.big .stat-badge { max-width: 48cqw; gap: 1cqw; padding: 0 4cqw 0 0; border-width: 0.6cqw; border-width: max(1.5px, 0.6cqw); overflow: hidden; }
+.stat-badge .icon, .stat-badge .icon-fallback { width: 24cqw; height: 24cqw; flex-shrink: 0; font-size: 18cqw; }
+.stat-badge b { line-height: 1; }
+.unit-name, .card-sm .card-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; height: auto; min-height: 0; font-size: 11cqw; line-height: 1.15; padding: 2cqw 3cqw 3cqw; }
+.card-sm .card-name { min-height: calc(2 * 1.15 * 11cqw); }
+.unit-name { min-height: calc(2 * 1.15 * 11cqw); }
+.unit-outcome { font-size: 13cqw; }
+.match .hand-bar { flex-direction: column; align-items: stretch; gap: 4px; padding: 6px 0 calc(8px + var(--safe-b)); }
+.match .match-actions { flex-direction: row; justify-content: flex-end; gap: 8px; padding: 0 10px; min-height: 0; }
+.match .match-actions:empty { display: none; }
+.match .hand { gap: 8px; padding: 6px 12px 4px; scroll-snap-type: x proximity; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%); }
+.match .hand::-webkit-scrollbar { display: none; }
+.match .hand-card, .match .hand .hand-card .card-sm { width: 86px; }
+.match .hand-card { scroll-snap-align: start; opacity: 1; filter: saturate(0.55) brightness(0.8); transition: transform 0.15s, filter 0.15s; }
+.match .hand-card.playable { filter: none; transform: translateY(-4px); }
+.match .hand-card .card { box-shadow: 0 3px 8px #0007; }
+.match .hand-card.playable .card { box-shadow: 0 0 0 2px var(--good), 0 6px 12px #0008; }
+.match .prompt, .match .log-line { overflow-wrap: anywhere; }
+.card-cost { max-width: calc(100% - 8px); overflow: hidden; }
+/* stat badges: number printed over the icon, sized to the card */
+.stat-pair, .stat-pair.big { margin-top: -22cqw; padding: 0 1cqw; gap: 0; }
+.stat-badge, .stat-pair.big .stat-badge { position: relative; width: 38cqw; height: 38cqw; max-width: none; padding: 0; gap: 0; border: none; background: none; overflow: visible; justify-content: center; }
+.stat-badge .icon, .stat-badge .icon-fallback { width: 38cqw; height: 38cqw; filter: drop-shadow(0 1px 2px #000c); }
+.stat-badge b { position: absolute; inset: auto 0 -1cqw 0; text-align: center; font-size: 22cqw; font-weight: 900; color: #fff; -webkit-text-stroke: 1.6cqw #000; paint-order: stroke fill; text-shadow: 0 1px 2px #000; }
+.stat-badge.p b { color: #ffe1cf; }
+.stat-badge.d b { color: #e3f2ff; }
+.stat-badge.d.hurt b { color: #ff8b9c; }
