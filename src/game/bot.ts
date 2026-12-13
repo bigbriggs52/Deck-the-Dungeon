@@ -60,14 +60,21 @@ export function buildBotDeck(rng: Rng, level: number, opts: { species?: SpeciesI
   return { cards, lands };
 }
 
+export function bossRarity(foeLevel: number): RarityId {
+  return (foeLevel <= 12 ? 1 : foeLevel <= 18 ? 2 : 3) as RarityId;
+}
+
 export function bossCard(rng: Rng, rule: FightRule): MobCard | undefined {
   if (!rule.boss) return undefined;
   const sp = CREATURE_BY_ID[rule.boss].species;
-  const m = rollMob(rng, 1, { species: sp, minRarity: 4 as RarityId });
+  // Boss rarity grows by floor (Uncommon on floors 1-3, Rare on 4, Epic on 5), at card level 1.
+  // A Legendary from turn 1 on Floor 2 won only about 3% of the time in playtests.
+  const rarity = bossRarity(rule.foeLevel);
+  const m = rollMob(rng, 1, { species: sp, minRarity: rarity, maxRarity: rarity });
   m.creature = rule.boss;
   m.special = 'vibes';
   m.title = 'the Final Boss';
-  m.level = Math.min(10, 3 + Math.floor(rule.foeLevel / 3));
+  m.level = 1;
   return m;
 }
 

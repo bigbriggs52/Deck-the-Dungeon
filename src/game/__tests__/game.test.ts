@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { mulberry32 } from '../rng';
 import { hotZone, mergeMobs, rarityFromRolls, rollMob, rollPack, rollsForRarity, MobCard, mobStats, cardCost, rarityPoints } from '../cards';
-import { CHAPTERS } from '../data';
+import { CHAPTERS, CREATURE_BY_ID } from '../data';
 import {
-  createMatch, deckProblems, fightProblems, toPlayCards, endTurn, resolveCombat, playLand, castCard, canAfford, MatchState,
+  BOSS_DRAW, createMatch, deckProblems, fightProblems, toPlayCards, endTurn, resolveCombat, playLand, castCard, canAfford, MatchState,
 } from '../match';
-import { buildBotDeck, botTurn, botBlocks, BotTier } from '../bot';
+import { buildBotDeck, botTurn, botBlocks, BotTier, bossCard, botMatchDeck } from '../bot';
 import { newPlayer, activeDeck, deckList, autoBuild, buyPack, tap, buyTapUpgrade, battleReward, applyBattle, fightUnlocked, recycleCards, addXp, planAutoMerge, autoMerge, mergeSafety, CARDS_PER_DECK, canFillDeck, rentalDeck, SPECIES_GIFT } from '../player';
 
 describe('cards', () => {
@@ -182,5 +182,27 @@ describe('player', () => {
     const r = battleReward(p, true, 'story', rng, 1, 1);
     const gift = r.packs.flat();
     expect(gift.length).toBe(SPECIES_GIFT);
+  });
+});
+
+describe('playtest fixes', () => {
+  it('auto-build keeps to at most 2 species when it can fill a deck', () => {
+    const rng = mulberry32(21);
+    let p = { ...newPlayer(rng), coins: 3000, level: 6 };
+    for (let i = 0; i < 10; i++) p = buyPack(p, rng)!.state;
+    const list = deckList(p, autoBuild(p));
+    const species = new Set(list.cards.filter((c) => c.type === 'mob').map((c) => (c as MobCard).creature).map((id) => CREATURE_BY_ID[id].species));
+    expect(species.size).toBeLessThanOrEqual(2);
+    expect(Object.keys(list.lands).length).toBeLessThanOrEqual(2);
+    expect(deckProblems(list)).toEqual([]);
+  });
+  it('bosses are Uncommon early and arrive a few draws in, not in the opening hand', () => {
+    const rng = mulberry32(3);
+    const rule = CHAPTERS[1].fights[5];
+    const boss = bossCard(rng, rule)!;
+    expect(boss.rarity).toBe(1);
+    const s = createMatch({ seed: 5, playerDeck: toPlayCards(buildBotDeck(rng, 3)), botDeck: botMatchDeck(rng, rule), botStartsWith: boss });
+    expect(s.sides[1].hand.some((c) => c.id === boss.id)).toBe(false);
+    expect(s.sides[1].deck[BOSS_DRAW].id).toBe(boss.id);
   });
 });

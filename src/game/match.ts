@@ -13,6 +13,7 @@ export const SUGGESTED_LANDS = 12;
 export const START_LIFE = 20;
 export const OPENING_HAND = 7;
 export const HAND_LIMIT = 10;
+export const BOSS_DRAW = 3; // the boss is the 4th card the boss side draws
 export const SUDDEN_DEATH_ROUND = 13; // from this round, both contestants lose 2 life each turn
 
 export type Side = 0 | 1; // 0 = player, 1 = opponent
@@ -146,7 +147,8 @@ export function createMatch(opts: {
     return { name, life: START_LIFE, deck, hand, grave: [], units: [], lands: [], gadgets: [], pool: 0, landPlayed: false, attacked: false };
   };
   const sides: [SideState, SideState] = [mk(opts.playerDeck, opts.playerName ?? 'You'), mk(opts.botDeck, opts.botName ?? 'Bot')];
-  if (opts.botStartsWith) sides[1].hand.push(opts.botStartsWith);
+  // The boss shows up a few draws in rather than sitting in the opening hand, so you get a few turns to set up.
+  if (opts.botStartsWith) sides[1].deck.splice(Math.min(BOSS_DRAW, sides[1].deck.length), 0, opts.botStartsWith);
   const first: Side = opts.first ?? (rng() < 0.5 ? 0 : 1);
   const state: MatchState = {
     seed: opts.seed, rngState: Math.floor(rng() * 2 ** 31), turn: 1, active: first, phase: 'main', attackers: [],
@@ -472,7 +474,7 @@ export function useSpecial(prev: MatchState, uid: string, target?: string): Matc
   log(state, `${creatureOf(u.card).name} used ${sp.name}${tu ? ` on ${creatureOf(tu.card).name}` : ''}.`);
   switch (sp.id) {
     case 'rally': s.units.forEach((o) => { if (o.uid !== u.uid) o.tempPower += n; }); break;
-    case 'heckle': if (tu) tu.tempPower -= n + 1; break;
+    case 'heckle': if (tu) tu.tempPower -= n + 2; break;
     case 'draw': drawCards(state, side, 1); break;
     case 'mojo': u.tapped = true; s.pool += 1; break;
     case 'sneeze': if (tu) bounceUnit(state, tu); break;
