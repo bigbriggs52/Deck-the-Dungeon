@@ -39,8 +39,8 @@ export function App() {
         </button>
         <div className="brand">Deck the Dungeon</div>
         <div className="wallet">
-          <span title="Coins: buy packs"><Icon name="icon-coin" emoji="🪙" /> {fmt(player.coins)}</span>
-          <span title="Sparks: play story fights" className="free"><Icon name="icon-mojo" emoji="⚡" /> {fmt(player.sparks)}</span>
+          <span title="Coins: buy packs"><Icon name="icon-coin" emoji="🪙" size={28} /> {fmt(player.coins)}</span>
+          <span title="Sparks: play story fights" className="free"><Icon name="icon-mojo" emoji="⚡" size={28} /> {fmt(player.sparks)}</span>
         </div>
       </header>
 
@@ -55,7 +55,7 @@ export function App() {
       <nav className="tabbar">
         {TABS.map((t) => (
           <button key={t.id} data-tab={t.id} className={`tab ${tab === t.id ? 'on' : ''}`} onClick={() => setTab(t.id)}>
-            <span className="tab-icon"><Icon name={t.img} emoji={t.icon} size={28} /></span>
+            <span className="tab-icon"><Icon name={t.img} emoji={t.icon} size={42} /></span>
             <span className="tab-label">{t.label}</span>
           </button>
         ))}

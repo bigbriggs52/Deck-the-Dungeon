@@ -9,7 +9,7 @@ export function uiImage(name: string): string | null {
   return URLS[name] ?? null;
 }
 
-export function Icon({ name, emoji, size = 18, className }: { name: string; emoji: string; size?: number; className?: string }) {
+export function Icon({ name, emoji, size = 22, className }: { name: string; emoji: string; size?: number; className?: string }) {
   const url = URLS[name];
   if (url) return <img className={`icon ${className ?? ''}`} src={url} alt="" width={size} height={size} draggable={false} />;
   return <span className={`icon-fallback ${className ?? ''}`} style={{ fontSize: size * 0.9 }}>{emoji}</span>;

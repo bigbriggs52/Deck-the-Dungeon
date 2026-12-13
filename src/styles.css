@@ -415,3 +415,17 @@ select, input { font: inherit; }
 .stat-badge.d.hurt b { color: #ff8b9c; }
 
 .rental-note { background: #1c2a3a; border: 1px solid #4fd2ff88; border-radius: 12px; padding: 8px 10px; margin: 8px 0; }
+
+/* ---- v4: bigger icons and cards, wider on tablets ---- */
+.app, .match { max-width: 760px; }
+.wallet { font-size: 17px; gap: 12px; }
+.tab-label { font-size: 12px; }
+.tab { padding: 6px 0 6px; }
+.unit { width: clamp(84px, 21vw, 124px); }
+.unit-name { font-size: 10.5cqw; }
+.hand-wrap { position: relative; display: flex; align-items: stretch; }
+.hand-wrap .hand { flex: 1; min-width: 0; }
+.match .hand-card, .match .hand .hand-card .card-sm { width: clamp(108px, 28vw, 150px); }
+.hand-arrow { flex: 0 0 26px; background: #ffffff10; border: 0; color: #fff; font-size: 26px; font-weight: 900; border-radius: 10px; margin: 6px 2px; cursor: pointer; }
+.hand-arrow:active { background: #ffffff30; }
+.match .side-info .life { font-size: 20px; }

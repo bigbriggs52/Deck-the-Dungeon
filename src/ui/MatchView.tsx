@@ -28,6 +28,7 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
   const [state, setState] = useState<MatchState>(setup.state);
   const [mode, setMode] = useState<Mode>({ kind: 'idle' });
   const [reveal, setReveal] = useState<Record<string, string> | null>(null);
+  const handRef = useRef<HTMLDivElement>(null);
   const [showGrave, setShowGrave] = useState<Side | null>(null);
   const [inspect, setInspect] = useState<{ card: PlayCard; unit?: Unit; fromHand?: boolean } | null>(null);
   const [showLog, setShowLog] = useState(false);
@@ -318,11 +319,15 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
       </div>
 
       <div className="hand-bar">
-        <div className="hand">
+        <div className="hand-wrap">
+        <button type="button" className="hand-arrow left" aria-label="Scroll hand left" onClick={() => handRef.current?.scrollBy({ left: -240, behavior: 'smooth' })}>‹</button>
+        <div className="hand" ref={handRef}>
           {me.hand.map((c) => {
             const playable = myTurn && (c.type === 'land' ? canPlayLand(state, 0, c) : canCast(state, 0, c));
             return <div key={c.id} className={`hand-card ${playable ? 'playable' : ''}`}><CardView card={c} size="sm" onClick={() => tapHand(c)} /></div>;
           })}
+        </div>
+        <button type="button" className="hand-arrow right" aria-label="Scroll hand right" onClick={() => handRef.current?.scrollBy({ left: 240, behavior: 'smooth' })}>›</button>
         </div>
         <div className="match-actions">
           {state.phase === 'block' && state.active === 1 && mode.kind === 'block' && (
