@@ -6,7 +6,7 @@ import {
   createMatch, deckProblems, fightProblems, toPlayCards, endTurn, resolveCombat, playLand, castCard, canAfford, MatchState,
 } from '../match';
 import { buildBotDeck, botTurn, botBlocks, BotTier } from '../bot';
-import { newPlayer, activeDeck, deckList, autoBuild, buyPack, tap, buyTapUpgrade, battleReward, applyBattle, fightUnlocked, recycleCards, addXp, planAutoMerge, autoMerge, mergeSafety, CARDS_PER_DECK } from '../player';
+import { newPlayer, activeDeck, deckList, autoBuild, buyPack, tap, buyTapUpgrade, battleReward, applyBattle, fightUnlocked, recycleCards, addXp, planAutoMerge, autoMerge, mergeSafety, CARDS_PER_DECK, canFillDeck, rentalDeck, SPECIES_GIFT } from '../player';
 
 describe('cards', () => {
   it('hot zone widens from 90 to 80', () => {
@@ -168,5 +168,19 @@ describe('player', () => {
     expect(res.cards.length).toBe(plan.length);
     expect(deckList(res.state, activeDeck(res.state)).cards.length).toBeGreaterThanOrEqual(CARDS_PER_DECK);
     expect(planAutoMerge(res.state).plan.length).toBe(0);
+  });
+  it('species fights you cannot build get a legal rental deck, and first clear gifts that species', () => {
+    const rng = mulberry32(4);
+    const p = newPlayer(rng);
+    const critterFight = CHAPTERS[1].fights[1];
+    expect(critterFight.species).toEqual(['critter']);
+    expect(canFillDeck(p, critterFight)).toBe(false);
+    CHAPTERS.forEach((ch) => ch.fights.forEach((f) => {
+      const d = rentalDeck(rng, f);
+      expect([...deckProblems(d), ...fightProblems(d, f)]).toEqual([]);
+    }));
+    const r = battleReward(p, true, 'story', rng, 1, 1);
+    const gift = r.packs.flat();
+    expect(gift.length).toBe(SPECIES_GIFT);
   });
 });

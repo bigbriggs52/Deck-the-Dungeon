@@ -413,3 +413,5 @@ select, input { font: inherit; }
 .stat-badge.p b { color: #ffe1cf; }
 .stat-badge.d b { color: #e3f2ff; }
 .stat-badge.d.hurt b { color: #ff8b9c; }
+
+.rental-note { background: #1c2a3a; border: 1px solid #4fd2ff88; border-radius: 12px; padding: 8px 10px; margin: 8px 0; }

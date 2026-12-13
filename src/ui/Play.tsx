@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { CHAPTERS, FightRule, RARITIES, SPARKS_PER_FIGHT, SPECIES } from '../game/data';
 import { BOT_TIER_TEXT, botMatchDeck, botTier, bossCard, buildBotDeck } from '../game/bot';
 import { createMatch, deckProblems, fightProblems, MatchState, toPlayCards } from '../game/match';
-import { activeDeck, autoBuild, deckList, fightKey, fightUnlocked, payFight, saveDeck } from '../game/player';
+import { SPECIES_GIFT, activeDeck, autoBuild, canFillDeck, deckList, fightKey, fightUnlocked, payFight, rentalDeck, saveDeck } from '../game/player';
 import { CREATURE_BY_ID } from '../game/data';
 import jokes from '../content/jokes.json';
 import { MatchView } from './MatchView';
@@ -38,9 +38,9 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
   const list = deckList(player, deck);
   const problems = deckProblems(list);
 
-  const startStory = (chapter: number, fight: number) => {
+  const startStory = (chapter: number, fight: number, rental = false) => {
     const rule = CHAPTERS[chapter].fights[fight];
-    const issues = [...deckProblems(list), ...fightProblems(list, rule)];
+    const issues = rental ? [] : [...deckProblems(list), ...fightProblems(list, rule)];
     if (issues.length) { toast(issues[0], 'bad'); return; }
     const free = tutorialFight && chapter === 0 && fight === 0;
     if (!free && player.sparks < SPARKS_PER_FIGHT) { toast(`You need ${SPARKS_PER_FIGHT} Sparks. Level up your tapper or managers on Home to get more.`, 'bad'); onNavigate('home'); return; }
@@ -48,7 +48,7 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
     const rng = Math.random;
     const boss = bossCard(rng, rule);
     const state = createMatch({
-      seed: Math.floor(Math.random() * 2 ** 31), playerDeck: toPlayCards(list), botDeck: botMatchDeck(rng, rule),
+      seed: Math.floor(Math.random() * 2 ** 31), playerDeck: toPlayCards(rental ? rentalDeck(rng, rule) : list), botDeck: botMatchDeck(rng, rule),
       playerName: 'You', botName: boss ? CREATURE_BY_ID[rule.boss!].name : rule.name.replace(/^.*?: /, ''), botStartsWith: boss,
       first: free ? 0 : undefined,
     });
@@ -67,6 +67,7 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
 
   const prepRule = prep ? CHAPTERS[prep.chapter].fights[prep.fight] : null;
   const prepIssues = prepRule ? [...problems, ...fightProblems(list, prepRule)] : [];
+  const needRental = prepRule ? !canFillDeck(player, prepRule) : false;
 
   return (
     <div className="screen play">
@@ -129,9 +130,19 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
             <div className="rules">{ruleText(prepRule).map((r) => <div key={r}>{r}</div>)}</div>
             <p className="muted">Opponent: {prepRule.foe.map((s) => SPECIES[s].name).join(' and ')}, level {prepRule.foeLevel}. {prepRule.boss ? `Starts with ${CREATURE_BY_ID[prepRule.boss].name} in hand.` : ''}</p>
             <p>Deck: <b>{deck.name}</b> · {list.cards.length} cards · {list.cards.reduce((s, c) => s + RARITIES[c.rarity].points, 0)} rarity pts</p>
-            {prepIssues.length > 0 && <div className="warn small">{prepIssues.map((x) => <div key={x}>{x}</div>)}</div>}
+            {needRental ? (
+              <div className="rental-note small">
+                <b>You don't have enough cards for this fight yet.</b> Borrow a rental deck{prepRule.species ? ` of ${prepRule.species.map((s) => SPECIES[s].name).join(' and ')}` : ''} instead.
+                {prepRule.species && !player.storyBeaten.includes(fightKey(prep.chapter, prep.fight)) ? ` Win it and you keep ${SPECIES_GIFT} ${prepRule.species.map((s) => SPECIES[s].name).join(' and ')} cards to start your own.` : ''}
+              </div>
+            ) : prepIssues.length > 0 && <div className="warn small">{prepIssues.map((x) => <div key={x}>{x}</div>)}</div>}
             <div className="detail-actions">
-              {prepIssues.length > 0 && (
+              {needRental && (
+                <button className="btn big" onClick={() => startStory(prep.chapter, prep.fight, true)}>
+                  Fight with a rental deck · <Icon name="icon-mojo" emoji="⚡" size={18} /> {SPARKS_PER_FIGHT}
+                </button>
+              )}
+              {prepIssues.length > 0 && !needRental && (
                 <button className="btn" onClick={() => {
                   const name = `For ${prepRule.name.replace(/^.*?: /, '')}`.slice(0, 24);
                   const existing = player.decks.find((x) => x.name === name);
@@ -141,7 +152,7 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
                   toast('Built a deck that fits this fight and made it your active deck.', 'good');
                 }}>Auto-build a deck for this fight</button>
               )}
-              <button className="btn big" disabled={prepIssues.length > 0} onClick={() => startStory(prep.chapter, prep.fight)}>
+              <button className={`btn ${needRental ? 'ghost' : 'big'}`} disabled={prepIssues.length > 0} onClick={() => startStory(prep.chapter, prep.fight)}>
                 Fight · {tutorialFight && prep.chapter === 0 && prep.fight === 0 ? 'free' : <><Icon name="icon-mojo" emoji="⚡" size={18} /> {SPARKS_PER_FIGHT}</>}
               </button>
               <button className="btn ghost" onClick={() => setPrep(null)}>Back</button>

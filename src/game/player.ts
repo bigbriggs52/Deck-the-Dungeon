@@ -1,11 +1,12 @@
 // The player's save: economy, collection, decks, progression. All functions return a new state.
-import { CHAPTERS, FightRule, MANAGERS, PACK_PRICE, RENAMED_CREATURES, SPARKS_PER_FIGHT, SPELLS, SpeciesId, SPECIES_LIST, TAP_UPGRADE, RarityId } from './data';
+import { CHAPTERS, FightRule, MANAGERS, PACK_PRICE, RENAMED_CREATURES, SPARKS_PER_FIGHT, SPELLS, SPECIES, SpeciesId, SPECIES_LIST, TAP_UPGRADE, RarityId } from './data';
 import {
   Card, MAX_CARD_LEVEL, MAX_PLAYER_LEVEL, MobCard, cardCost, cardSpecies, creatureOf, mergeMobs, mobStats, rarityPoints,
   recycleValue, rollMob, totalCost, rollPack, upgradeCost,
 } from './cards';
 import { DECK_SIZE, DeckList, SUGGESTED_LANDS, deckProblems, fightProblems, landCount } from './match';
 import { Rng, newId } from './rng';
+import { buildBotDeck } from './bot';
 
 export const SAVE_KEY = 'deck-the-dungeon-save-v2';
 export const OFFLINE_CAP_MS = 8 * 60 * 60 * 1000;
@@ -148,7 +149,7 @@ export function mergeCards(p: PlayerState, ids: string[], rng: Rng): { state: Pl
 export const CARDS_PER_DECK = DECK_SIZE - SUGGESTED_LANDS;
 
 /** Can the collection make a full-strength deck for this fight (or practice when no rule)? */
-function canFillDeck(p: PlayerState, rule?: FightRule): boolean {
+export function canFillDeck(p: PlayerState, rule?: FightRule): boolean {
   const d = autoBuild(p, rule);
   if (d.cardIds.length < CARDS_PER_DECK) return false;
   const list = deckList(p, d);
@@ -158,7 +159,7 @@ function canFillDeck(p: PlayerState, rule?: FightRule): boolean {
 /** Fights the player still has to beat, plus practice. */
 function fightsToProtect(p: PlayerState): { name: string; rule?: FightRule }[] {
   const out: { name: string; rule?: FightRule }[] = [{ name: 'practice and open fights' }];
-  CHAPTERS.forEach((ch, ci) => ch.fights.forEach((f, fi) => { if (!p.storyBeaten.includes(fightKey(ci + 1, fi + 1))) out.push({ name: f.name, rule: f }); }));
+  CHAPTERS.forEach((ch, ci) => ch.fights.forEach((f, fi) => { if (!p.storyBeaten.includes(fightKey(ci, fi))) out.push({ name: f.name, rule: f }); }));
   return out;
 }
 
@@ -332,6 +333,15 @@ export function deckSize(p: PlayerState, d: Deck): number {
 }
 
 // ---------- battles ----------
+export const SPECIES_GIFT = 6;
+
+/** A borrowed deck for a fight you can't build a full deck for yet (like a species you don't own). */
+export function rentalDeck(rng: Rng, rule: FightRule): DeckList {
+  const d = buildBotDeck(rng, Math.max(1, rule.foeLevel - 1), { species: rule.species ?? ['human', 'goblin'], budget: rule.budget, maxRarity: rule.maxRarity });
+  d.cards.forEach((c) => { if (c.type === 'mob') c.level = 1; });
+  return d;
+}
+
 export interface BattleReward { coins: number; xp: number; packs: Card[][]; note: string[] }
 
 export function canAffordFight(p: PlayerState): boolean { return p.sparks >= SPARKS_PER_FIGHT; }
@@ -346,6 +356,14 @@ export function battleReward(p: PlayerState, won: boolean, mode: 'practice' | 's
   let xp = 40 + chapter * 10;
   const first = !p.storyBeaten.includes(fightKey(chapter, fight));
   if (first) { coins += 100; xp += 40; note.push('First clear bonus: +100 coins.'); }
+  const rule = CHAPTERS[chapter]?.fights[fight];
+  if (first && rule?.species) {
+    // Species-only fights hand out a starter set of that species, so you can build your own deck for it later.
+    const gift: Card[] = [];
+    rule.species.forEach((s) => { for (let i = 0; i < SPECIES_GIFT; i++) gift.push(rollMob(rng, 1, { species: s, maxRarity: 0 as RarityId })); });
+    packs.push(gift);
+    note.push(`You keep ${SPECIES_GIFT} ${rule.species.map((s) => SPECIES[s].name).join(' and ')} cards from this fight.`);
+  }
   if (first && fight === CHAPTERS[chapter].fights.length - 1) {
     packs.push(rollPack(rng, p.level + 10));
     note.push('Boss beaten! Free pack added to your collection.');
