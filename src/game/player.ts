@@ -446,7 +446,14 @@ export function fromSaveObject(raw: unknown, rng: Rng): PlayerState | null {
   return null;
 }
 export const SAVE_STORAGE_KEY = SAVE_KEY;
+let wiped = false;
+/** Erase the save for good. Later save() calls are ignored, so a save on page hide or reload can't write the old data back. */
+export function wipeSave() {
+  wiped = true;
+  try { localStorage.removeItem(SAVE_KEY); } catch { /* storage blocked */ }
+}
 export function save(p: PlayerState) {
+  if (wiped) return;
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(p)); } catch { /* storage full or blocked */ }
 }
 
