@@ -18,8 +18,8 @@ export function botTier(level: number): BotTier {
 export const BOT_TIER_TEXT: Record<BotTier, string> = {
   1: 'Plays whatever it can and attacks a bit randomly.',
   2: 'Spends its mana well and blocks sensibly.',
-  3: 'Makes good trades, uses special moves on the right targets.',
-  4: 'Races when ahead, holds back when behind, rarely slips up.',
+  3: 'Makes good trades, uses every special move, and aims removal where it hurts most.',
+  4: 'Plays like tier 3 but almost never slips up.',
 };
 const OOPS: Record<BotTier, number> = { 1: 0.3, 2: 0.15, 3: 0.08, 4: 0.03 };
 
@@ -99,6 +99,19 @@ function bestEnemy(state: MatchState, ids: string[]): string | undefined {
   return best;
 }
 
+/** Smarter bots try each target and keep the one that takes the most off the enemy board. */
+function bestBySim(state: MatchState, side: Side, ids: string[], act: (id: string) => MatchState): string | undefined {
+  const foe = foeOf(side);
+  const boardValue = (s: MatchState) => s.sides[foe].units.reduce((t, u) => t + value(s, u), 0) + s.sides[foe].hand.length;
+  let best: string | undefined;
+  let bv = -Infinity;
+  for (const id of ids) {
+    const v = -boardValue(act(id));
+    if (v > bv) { bv = v; best = id; }
+  }
+  return best ?? bestEnemy(state, ids);
+}
+
 function pickLand(state: MatchState, side: Side): PlayCard | undefined {
   const s = state.sides[side];
   const lands = s.hand.filter((c) => c.type === 'land');
@@ -125,7 +138,15 @@ export function botMain(start: MatchState, side: Side, rng: Rng, tier: BotTier):
   for (let guard = 0; guard < 20; guard++) {
     if (state.phase !== 'main') break;
     const s = state.sides[side];
-    const castable = s.hand.filter((c) => canCast(state, side, c));
+    let castable = s.hand.filter((c) => canCast(state, side, c));
+    if (!castable.length && tier >= 3) {
+      // Smarter bots tap a Side Hustle Mob for 1 mana when that unlocks a cast.
+      const hustler = s.units.find((u) => u.card.special === 'mojo' && canUseSpecial(state, u));
+      if (hustler) {
+        const tried = useSpecial(state, hustler.uid);
+        if (tried.sides[side].hand.some((c) => canCast(tried, side, c))) { state = tried; castable = state.sides[side].hand.filter((c) => canCast(state, side, c)); }
+      }
+    }
     if (!castable.length) break;
     if (rng() < OOPS[tier] / 2) break; // forgot to spend mana
     const order = castable.slice().sort((a, b) => {
@@ -138,7 +159,7 @@ export function botMain(start: MatchState, side: Side, rng: Rng, tier: BotTier):
     const card = order[0];
     const t = spellTargets(state, side, card);
     let target: string | undefined;
-    if (t.kind === 'enemyMob') target = tier >= 2 ? bestEnemy(state, t.valid) : pick(rng, t.valid);
+    if (t.kind === 'enemyMob') target = tier >= 3 ? bestBySim(state, side, t.valid, (id) => castCard(state, side, card.id, id)) : tier >= 2 ? bestEnemy(state, t.valid) : pick(rng, t.valid);
     if (t.kind === 'ownMob') target = bestEnemy(state, t.valid);
     const next = castCard(state, side, card.id, target);
     if (next === state) break;
@@ -152,11 +173,18 @@ export function botMain(start: MatchState, side: Side, rng: Rng, tier: BotTier):
     const sp = SPECIALS[cur.card.special];
     if (sp.id === 'mojo') continue; // only worth it when it unlocks a cast; skip for simplicity
     if (sp.id === 'rally' && state.sides[side].units.length < 3) continue;
-    if (sp.id === 'mimic') continue; // handled poorly by bots, skip
+    if (sp.id === 'mimic') {
+      // Copycat: smarter bots copy the biggest enemy Power before attacking with this Mob.
+      if (tier < 3 || !canAttackWith(state, cur)) continue;
+      const t = specialTargets(state, cur);
+      const big = t.valid.map((id) => state.sides[foeOf(side)].units.find((x) => x.uid === id)!).sort((a, b) => unitPower(state, b) - unitPower(state, a))[0];
+      if (big && unitPower(state, big) > unitPower(state, cur) + 1) state = useSpecial(state, cur.uid, big.uid);
+      continue;
+    }
     if (rng() < OOPS[tier]) continue;
     const t = specialTargets(state, cur);
     let target: string | undefined;
-    if (t.kind === 'enemyMob') target = tier >= 3 ? bestEnemy(state, t.valid) : pick(rng, t.valid);
+    if (t.kind === 'enemyMob') target = tier >= 3 ? bestBySim(state, side, t.valid, (id) => useSpecial(state, cur.uid, id)) : pick(rng, t.valid);
     if (t.kind === 'ownMob') target = bestEnemy(state, t.valid);
     state = useSpecial(state, cur.uid, target);
   }
@@ -183,7 +211,7 @@ export function botAttackers(state: MatchState, side: Side, rng: Rng, tier: BotT
       const threats = blockers.filter((b) => unitPower(state, b) >= ad);
       if (!threats.length) return true; // nothing can kill it
       const badTrades = threats.filter((b) => unitDefense(state, b) > ap); // blocker survives and kills us
-      if (badTrades.length) return ahead && tier >= 4 ? rng() < 0.3 : false;
+      if (badTrades.length) return false;
       return ahead || value(state, a) <= Math.min(...threats.map((b) => value(state, b)));
     })
     .map((u) => u.uid);

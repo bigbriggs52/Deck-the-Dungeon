@@ -31,8 +31,12 @@ export interface PlayerState {
   decks: Deck[];
   activeDeck: string;
   storyBeaten: string[]; // "chapter-fight" keys
+  storyLosses?: Record<string, number>; // losses per fight, to offer the loaner deck after a couple
   stats: { wins: number; losses: number; taps: number; merges: number; packs: number };
   tutorial: number;
+  sparkDay?: string; // local day of the last daily Sparks
+  upgradeSparksToday?: number; // Sparks from level-ups today (capped)
+  sparkTick?: number; // last time the Spark trickle paid out
 }
 
 export const TUTORIAL_DONE = 999;
@@ -54,7 +58,7 @@ export function newPlayer(rng: Rng, now = Date.now()): PlayerState {
   return {
     version: 2, name: 'Contestant', coins: 0, hype: 0, sparks: START_SPARKS, dust: 0, tapLevel: 0, managers: {},
     lastSeen: now, level: 1, xp: 0, collection, decks: [deck], activeDeck: deck.id, storyBeaten: [],
-    stats: { wins: 0, losses: 0, taps: 0, merges: 0, packs: 0 }, tutorial: 0,
+    stats: { wins: 0, losses: 0, taps: 0, merges: 0, packs: 0 }, tutorial: 0, sparkDay: dayKey(now), upgradeSparksToday: 0, sparkTick: now,
   };
 }
 
@@ -73,6 +77,46 @@ export function addXp(p: PlayerState, amount: number): XpResult {
   return { state: { ...p, level, xp }, levelsGained: gained };
 }
 
+// ---------- Sparks pacing ----------
+// Sparks come from three places so a player gets roughly 10-15 fights a day, every day:
+// a daily gift, a slow trickle over time, and level-ups (capped per day).
+export const DAILY_SPARKS = 20;
+export const UPGRADE_SPARKS_PER_DAY = 25;
+export const TRICKLE_MS = 45 * 60 * 1000;
+export const TRICKLE_CAP = 10; // most trickle Sparks paid out at once (about 7.5 hours)
+
+export function dayKey(now: number): string {
+  const d = new Date(now);
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+/** How many Sparks a level-up would give right now, after today's cap. */
+export function upgradeSparks(p: PlayerState, want: number, now = Date.now()): number {
+  const today = p.sparkDay === dayKey(now) ? p.upgradeSparksToday ?? 0 : 0;
+  return Math.max(0, Math.min(want, UPGRADE_SPARKS_PER_DAY - today));
+}
+
+function grantUpgradeSparks(p: PlayerState, want: number, now: number): { p: PlayerState; got: number } {
+  const got = upgradeSparks(p, want, now);
+  const same = p.sparkDay === dayKey(now);
+  return { p: { ...p, sparks: p.sparks + got, upgradeSparksToday: (same ? p.upgradeSparksToday ?? 0 : 0) + got }, got };
+}
+
+/** Daily gift and time trickle. Safe to call often. */
+export function collectSparks(p: PlayerState, now: number): { state: PlayerState; daily: number; trickle: number } {
+  const key = dayKey(now);
+  const daily = p.sparkDay !== key ? DAILY_SPARKS : 0;
+  const tick = p.sparkTick ?? now;
+  const n = Math.max(0, Math.floor((now - tick) / TRICKLE_MS));
+  const trickle = Math.min(TRICKLE_CAP, n);
+  const sparkTick = n > TRICKLE_CAP ? now : tick + n * TRICKLE_MS;
+  if (!daily && !trickle && p.sparkTick !== undefined) return { state: p, daily, trickle };
+  return {
+    state: { ...p, sparks: p.sparks + daily + trickle, sparkDay: key, upgradeSparksToday: daily ? 0 : p.upgradeSparksToday, sparkTick },
+    daily, trickle,
+  };
+}
+
 // ---------- tapper: Hype in, Sparks out ----------
 export function hypePerTap(p: PlayerState): number { return 1 + p.tapLevel; }
 export function tapUpgradeCost(p: PlayerState): number { return Math.round(TAP_UPGRADE.baseCost * Math.pow(TAP_UPGRADE.growth, p.tapLevel)); }
@@ -86,16 +130,18 @@ export function idleRate(p: PlayerState): number {
 export function tap(p: PlayerState): PlayerState {
   return { ...p, hype: p.hype + hypePerTap(p), stats: { ...p.stats, taps: p.stats.taps + 1 } };
 }
-export function buyTapUpgrade(p: PlayerState): XpResult | null {
+export function buyTapUpgrade(p: PlayerState, now = Date.now()): (XpResult & { sparks: number }) | null {
   const cost = tapUpgradeCost(p);
   if (p.hype < cost) return null;
-  return addXp({ ...p, hype: p.hype - cost, tapLevel: p.tapLevel + 1, sparks: p.sparks + TAP_UPGRADE.sparks }, 2);
+  const g = grantUpgradeSparks({ ...p, hype: p.hype - cost, tapLevel: p.tapLevel + 1 }, TAP_UPGRADE.sparks, now);
+  return { ...addXp(g.p, 2), sparks: g.got };
 }
-export function buyManager(p: PlayerState, id: string): XpResult | null {
+export function buyManager(p: PlayerState, id: string, now = Date.now()): (XpResult & { sparks: number }) | null {
   const cost = managerCost(p, id);
   if (p.hype < cost) return null;
   const m = MANAGERS.find((x) => x.id === id)!;
-  return addXp({ ...p, hype: p.hype - cost, sparks: p.sparks + m.sparks, managers: { ...p.managers, [id]: (p.managers[id] ?? 0) + 1 } }, m.xp);
+  const g = grantUpgradeSparks({ ...p, hype: p.hype - cost, managers: { ...p.managers, [id]: (p.managers[id] ?? 0) + 1 } }, m.sparks, now);
+  return { ...addXp(g.p, m.xp), sparks: g.got };
 }
 /** Idle Hype since lastSeen, capped at 8 hours, so you have to check in now and then. */
 export function collectIdle(p: PlayerState, now: number): { state: PlayerState; earned: number; ms: number } {
@@ -352,27 +398,60 @@ export function deckSize(p: PlayerState, d: Deck): number {
 // ---------- battles ----------
 export const SPECIES_GIFT = 6;
 
-/** A borrowed deck for a fight you can't build a full deck for yet (like a species you don't own). */
+/** Card level the story bot's Mobs have at this foe level (see buildBotDeck). */
+export function foeCardLevel(foeLevel: number): number {
+  return Math.min(10, 1 + Math.floor((foeLevel - 1) / 3));
+}
+
+/** Loaner cards are 3 levels above the bot's (one stat step: +1 at levels 4, 7 and 10), so they can actually win. */
+export const LOANER_BONUS = 3;
+export const LOANER_BOSS_BONUS = 3;
+
+/**
+ * A borrowed deck: offered for fights you can't build a full deck for yet (like a species you don't own),
+ * and always offered for bosses. Its cards are leveled to match the bot's.
+ */
 export function rentalDeck(rng: Rng, rule: FightRule): DeckList {
-  const d = buildBotDeck(rng, Math.max(1, rule.foeLevel - 1), { species: rule.species ?? ['human', 'goblin'], budget: rule.budget, maxRarity: rule.maxRarity });
-  d.cards.forEach((c) => { if (c.type === 'mob') c.level = 1; });
+  const species = rule.species ?? loanerSpecies(rule);
+  const d = buildBotDeck(rng, rule.foeLevel, { species, budget: rule.budget, maxRarity: rule.maxRarity });
+  const want = foeCardLevel(rule.foeLevel) + (rule.boss ? LOANER_BOSS_BONUS : LOANER_BONUS);
+  const level = Math.min(10, want);
+  // Past the level cap, the loaner's edge comes from rarity instead (up to two steps).
+  const maxR = (rule.maxRarity ?? 5) as RarityId;
+  d.cards.forEach((c) => {
+    if (c.type !== 'mob') return;
+    c.level = level;
+    if (want > 10) c.rarity = Math.min(maxR, c.rarity + Math.min(2, want - 10)) as RarityId;
+  });
   return d;
 }
 
-export interface BattleReward { coins: number; xp: number; packs: Card[][]; note: string[] }
+/** Two species that do well against this fight's opponent (from bot-vs-bot playtests). */
+function loanerSpecies(rule: FightRule): SpeciesId[] {
+  const pairs: Record<SpeciesId, SpeciesId[]> = {
+    goblin: ['goblin', 'alien'], human: ['goblin', 'alien'], undead: ['goblin', 'construct'], critter: ['goblin', 'alien'],
+    wizard: ['goblin', 'undead'], alien: ['goblin'], construct: ['wizard', 'goblin'],
+  };
+  return pairs[rule.foe[0]] ?? ['human', 'goblin'];
+}
+
+export interface BattleReward { coins: number; xp: number; dust: number; packs: Card[][]; note: string[] }
 
 export function canAffordFight(p: PlayerState): boolean { return p.sparks >= SPARKS_PER_FIGHT; }
 export function payFight(p: PlayerState): PlayerState { return { ...p, sparks: p.sparks - SPARKS_PER_FIGHT }; }
 
-export function battleReward(p: PlayerState, won: boolean, mode: 'practice' | 'story', rng: Rng, chapter = 0, fight = 0): BattleReward {
+export function battleReward(p: PlayerState, won: boolean, mode: 'practice' | 'story', rng: Rng, chapter = 0, fight = 0, rematch = false): BattleReward {
   const note: string[] = [];
   const packs: Card[][] = [];
-  if (mode === 'practice') return { coins: 0, xp: won ? 15 : 5, packs, note: ['Practice gives a little XP, but no coins.'] };
-  if (!won) return { coins: 10, xp: 15, packs, note };
+  if (mode === 'practice') return { coins: 0, xp: won ? 15 : 5, dust: 0, packs, note: ['Practice gives a little XP, but no coins.'] };
+  if (!won) return { coins: 15, xp: 15, dust: 5, packs, note };
   let coins = 50 + chapter * 15;
   let xp = 40 + chapter * 10;
-  const first = !p.storyBeaten.includes(fightKey(chapter, fight));
-  if (first) { coins += 100; xp += 40; note.push('First clear bonus: +100 coins.'); }
+  // Dust from every win, so your cards can level up alongside the bot's.
+  let dust = 30 + chapter * 20;
+  const first = !rematch && !p.storyBeaten.includes(fightKey(chapter, fight));
+  if (first) { coins += 100; xp += 40; dust += 50; note.push('First clear bonus: +100 coins and +50 Dust.'); }
+  if (rematch) { coins += 100; dust += 60; xp += 30; note.push('Rematch bonus: +100 coins and +60 Dust.'); }
   const rule = CHAPTERS[chapter]?.fights[fight];
   if (first && rule?.species) {
     // Species-only fights hand out a starter set of that species, so you can build your own deck for it later.
@@ -385,17 +464,25 @@ export function battleReward(p: PlayerState, won: boolean, mode: 'practice' | 's
     packs.push(rollPack(rng, p.level + 10));
     note.push('Boss beaten! Free pack added to your collection.');
   }
-  return { coins, xp, packs, note };
+  return { coins, xp, dust, packs, note };
 }
 
 export function applyBattle(p: PlayerState, r: BattleReward, won: boolean, mode: 'practice' | 'story', chapter = 0, fight = 0): XpResult {
   const key = fightKey(chapter, fight);
   const beaten = mode === 'story' && won && !p.storyBeaten.includes(key) ? [...p.storyBeaten, key] : p.storyBeaten;
   const base: PlayerState = {
-    ...p, coins: p.coins + r.coins, collection: [...p.collection, ...r.packs.flat()], storyBeaten: beaten,
+    ...p, coins: p.coins + r.coins, dust: p.dust + (r.dust ?? 0), collection: [...p.collection, ...r.packs.flat()], storyBeaten: beaten,
+    storyLosses: mode === 'story' && !won ? { ...(p.storyLosses ?? {}), [key]: (p.storyLosses?.[key] ?? 0) + 1 } : p.storyLosses,
     stats: { ...p.stats, wins: p.stats.wins + (won ? 1 : 0), losses: p.stats.losses + (won ? 0 : 1) },
   };
   return addXp(base, r.xp);
+}
+
+/** Losses on a fight before its loaner deck is offered (bosses always offer one). */
+export const LOANER_AFTER_LOSSES = 2;
+export function offerLoaner(p: PlayerState, chapter: number, fight: number): boolean {
+  const rule = CHAPTERS[chapter].fights[fight];
+  return !!rule.boss || (p.storyLosses?.[fightKey(chapter, fight)] ?? 0) >= LOANER_AFTER_LOSSES || !canFillDeck(p, rule);
 }
 
 /** A fight is open once the one before it has been beaten. */

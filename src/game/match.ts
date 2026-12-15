@@ -10,7 +10,9 @@ import { Rng, mulberry32, newId, shuffle } from './rng';
 export const DECK_SIZE = 30;
 export const MIN_LANDS = 10;
 export const SUGGESTED_LANDS = 12;
-export const START_LIFE = 20;
+export const START_LIFE = 25;
+/** Going second draws this many extra cards at the start, to make up for going second. */
+export const SECOND_PLAYER_BONUS_CARDS = 1;
 export const OPENING_HAND = 7;
 export const HAND_LIMIT = 10;
 export const BOSS_DRAW = 3; // the boss is the 4th card the boss side draws
@@ -139,7 +141,7 @@ function deal(rng: Rng, cards: PlayCard[]): { hand: PlayCard[]; deck: PlayCard[]
 
 export function createMatch(opts: {
   seed: number; playerDeck: PlayCard[]; botDeck: PlayCard[]; playerName?: string; botName?: string;
-  botStartsWith?: MobCard; first?: Side;
+  botStartsWith?: MobCard; first?: Side; botLife?: number;
 }): MatchState {
   const rng = mulberry32(opts.seed);
   const mk = (cards: PlayCard[], name: string): SideState => {
@@ -147,12 +149,15 @@ export function createMatch(opts: {
     return { name, life: START_LIFE, deck, hand, grave: [], units: [], lands: [], gadgets: [], pool: 0, landPlayed: false, attacked: false };
   };
   const sides: [SideState, SideState] = [mk(opts.playerDeck, opts.playerName ?? 'You'), mk(opts.botDeck, opts.botName ?? 'Bot')];
+  if (opts.botLife) sides[1].life = opts.botLife;
+  const first: Side = opts.first ?? (rng() < 0.5 ? 0 : 1);
+  const second = sides[first === 0 ? 1 : 0];
+  for (let i = 0; i < SECOND_PLAYER_BONUS_CARDS && second.deck.length; i++) second.hand.push(second.deck.shift()!);
   // The boss shows up a few draws in rather than sitting in the opening hand, so you get a few turns to set up.
   if (opts.botStartsWith) sides[1].deck.splice(Math.min(BOSS_DRAW, sides[1].deck.length), 0, opts.botStartsWith);
-  const first: Side = opts.first ?? (rng() < 0.5 ? 0 : 1);
   const state: MatchState = {
     seed: opts.seed, rngState: Math.floor(rng() * 2 ** 31), turn: 1, active: first, phase: 'main', attackers: [],
-    sides, log: [`${sides[first].name} go${first === 0 ? '' : 'es'} first.`], result: null,
+    sides, log: [`${sides[first].name} go${first === 0 ? '' : 'es'} first.`, `${second.name} go${first === 0 ? 'es' : ''} second and draw${first === 0 ? 's' : ''} an extra card.`], result: null,
   };
   return state; // the first player skips their first draw
 }
@@ -491,7 +496,7 @@ export function useSpecial(prev: MatchState, uid: string, target?: string): Matc
       break;
     }
     case 'stare': if (tu) tu.tapped = true; break;
-    case 'hype': if (tu) { tu.tempPower += n; tu.tempDefense += n; } break;
+    case 'hype': if (tu) { tu.tempPower += n + 1; tu.tempDefense += n + 1; } break;
     case 'zap': if (tu) tu.damage += n + 1; break;
     case 'bonk': foe.life -= n; break;
     default: break;

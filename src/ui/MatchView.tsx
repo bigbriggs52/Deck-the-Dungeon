@@ -48,7 +48,7 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
     if (!state.result || finished.current) return;
     finished.current = true;
     const won = state.result.winner === 0;
-    const r = battleReward(player, won, setup.mode, Math.random, setup.chapter, setup.fight);
+    const r = battleReward(player, won, setup.mode, Math.random, setup.chapter, setup.fight, setup.rematch);
     let gained = 0;
     update((p) => { const res = applyBattle(p, r, won, setup.mode, setup.chapter, setup.fight); gained = res.levelsGained; return res.state; });
     setTimeout(() => { if (gained) toast('Level up! Your pack luck just got better.', 'good'); }, 50);
@@ -416,6 +416,7 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
             <div className="reward-list">
               {reward.r.coins > 0 && <span><Icon name="icon-coin" emoji="🪙" /> +{reward.r.coins}</span>}
               <span><Icon name="icon-star" emoji="⭐" /> +{reward.r.xp} XP</span>
+              {reward.r.dust > 0 && <span><Icon name="icon-dust" emoji="✨" /> +{reward.r.dust} Dust</span>}
               {reward.r.packs.length > 0 && <span><Icon name="icon-pack" emoji="📦" /> Free pack added to your collection</span>}
             </div>
             {reward.r.note.map((n) => <p key={n} className="good">{n}</p>)}

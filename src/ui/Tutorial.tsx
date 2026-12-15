@@ -48,7 +48,7 @@ export const TUTORIAL_STEPS: Step[] = [
   },
   {
     id: 'shop', tab: 'shop', title: 'The Shop',
-    text: 'Story fights pay coins, and only story fights do. Spend 300 coins here on a pack of 5 cards. Good cards are rare, so every pack is a gamble.',
+    text: 'Story fights pay coins, and only story fights do. Spend 200 coins here on a pack of 5 cards. Good cards are rare, so every pack is a gamble.',
     button: 'Got it',
   },
   {
