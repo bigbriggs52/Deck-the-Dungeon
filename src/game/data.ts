@@ -310,7 +310,7 @@ export const CHAPTERS: ChapterDef[] = [
   ] },
   { id: 4, name: 'Floor 4: The Alien Parking Lot', blurb: 'Tourists from Zorp parked across six spaces.', fights: [
     { name: 'Double Parked', budget: 75, foe: ['alien'], foeLevel: 13 },
-    { name: 'Constructs Only: Tow Truck', budget: 75, species: ['construct'], foe: ['alien'], foeLevel: 14 },
+    { name: 'Constructs Only: Tow Truck', budget: 75, species: ['construct'], foe: ['wizard'], foeLevel: 14 },
     { name: 'Meter Maid Mayhem', budget: 80, foe: ['alien', 'construct'], foeLevel: 15 },
     { name: 'Aliens Only: Space Valet', budget: 80, species: ['alien'], foe: ['construct'], foeLevel: 15 },
     { name: 'Epic and Below: Compact Cars', budget: 85, maxRarity: 3, foe: ['alien', 'construct'], foeLevel: 16 },
@@ -327,4 +327,7 @@ export const CHAPTERS: ChapterDef[] = [
 ];
 
 export const SPARKS_PER_FIGHT = 5;
-export const PACK_PRICE = 300;
+export const PACK_PRICE = 200;
+/** Story opponents start with less life on the early floors, so new players get a gentler start. */
+export const FOE_LIFE_BY_FLOOR = [14, 16, 18, 20, 20];
+export function foeLife(chapter: number): number { return FOE_LIFE_BY_FLOOR[chapter] ?? 20; }

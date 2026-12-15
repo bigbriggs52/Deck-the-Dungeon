@@ -416,6 +416,7 @@ export function MatchView({ setup, onExit }: { setup: MatchSetup; onExit: () => 
             <div className="reward-list">
               {reward.r.coins > 0 && <span><Icon name="icon-coin" emoji="🪙" /> +{reward.r.coins}</span>}
               <span><Icon name="icon-star" emoji="⭐" /> +{reward.r.xp} XP</span>
+              {reward.r.dust > 0 && <span><Icon name="icon-dust" emoji="✨" /> +{reward.r.dust} Dust</span>}
               {reward.r.packs.length > 0 && <span><Icon name="icon-pack" emoji="📦" /> Free pack added to your collection</span>}
             </div>
             {reward.r.note.map((n) => <p key={n} className="good">{n}</p>)}

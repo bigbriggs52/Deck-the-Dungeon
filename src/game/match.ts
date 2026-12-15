@@ -139,7 +139,7 @@ function deal(rng: Rng, cards: PlayCard[]): { hand: PlayCard[]; deck: PlayCard[]
 
 export function createMatch(opts: {
   seed: number; playerDeck: PlayCard[]; botDeck: PlayCard[]; playerName?: string; botName?: string;
-  botStartsWith?: MobCard; first?: Side;
+  botStartsWith?: MobCard; first?: Side; botLife?: number;
 }): MatchState {
   const rng = mulberry32(opts.seed);
   const mk = (cards: PlayCard[], name: string): SideState => {
@@ -147,6 +147,7 @@ export function createMatch(opts: {
     return { name, life: START_LIFE, deck, hand, grave: [], units: [], lands: [], gadgets: [], pool: 0, landPlayed: false, attacked: false };
   };
   const sides: [SideState, SideState] = [mk(opts.playerDeck, opts.playerName ?? 'You'), mk(opts.botDeck, opts.botName ?? 'Bot')];
+  if (opts.botLife) sides[1].life = opts.botLife;
   // The boss shows up a few draws in rather than sitting in the opening hand, so you get a few turns to set up.
   if (opts.botStartsWith) sides[1].deck.splice(Math.min(BOSS_DRAW, sides[1].deck.length), 0, opts.botStartsWith);
   const first: Side = opts.first ?? (rng() < 0.5 ? 0 : 1);

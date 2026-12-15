@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { mulberry32 } from '../rng';
 import { hotZone, mergeMobs, rarityFromRolls, rollMob, rollPack, rollsForRarity, MobCard, mobStats, cardCost, rarityPoints } from '../cards';
-import { CHAPTERS, CREATURE_BY_ID } from '../data';
+import { CHAPTERS, CREATURE_BY_ID, foeLife } from '../data';
 import {
   BOSS_DRAW, createMatch, deckProblems, fightProblems, toPlayCards, endTurn, resolveCombat, playLand, castCard, canAfford, MatchState,
 } from '../match';
 import { buildBotDeck, botTurn, botBlocks, BotTier, bossCard, botMatchDeck } from '../bot';
-import { newPlayer, activeDeck, deckList, autoBuild, buyPack, tap, buyTapUpgrade, battleReward, applyBattle, fightUnlocked, recycleCards, addXp, planAutoMerge, autoMerge, mergeSafety, CARDS_PER_DECK, canFillDeck, rentalDeck, SPECIES_GIFT } from '../player';
+import { newPlayer, activeDeck, deckList, autoBuild, buyPack, tap, buyTapUpgrade, battleReward, applyBattle, fightUnlocked, recycleCards, addXp, planAutoMerge, autoMerge, mergeSafety, CARDS_PER_DECK, canFillDeck, rentalDeck, SPECIES_GIFT, foeCardLevel } from '../player';
 
 describe('cards', () => {
   it('hot zone widens from 90 to 80', () => {
@@ -204,5 +204,23 @@ describe('playtest fixes', () => {
     const s = createMatch({ seed: 5, playerDeck: toPlayCards(buildBotDeck(rng, 3)), botDeck: botMatchDeck(rng, rule), botStartsWith: boss });
     expect(s.sides[1].hand.some((c) => c.id === boss.id)).toBe(false);
     expect(s.sides[1].deck[BOSS_DRAW].id).toBe(boss.id);
+  });
+  it('boss loaner decks are leveled above the bot and every story win gives Dust', () => {
+    const rng = mulberry32(9);
+    const rule = CHAPTERS[2].fights[5];
+    const loaner = rentalDeck(rng, rule);
+    const mobs = loaner.cards.filter((c) => c.type === 'mob') as MobCard[];
+    expect(mobs.every((c) => c.level === Math.min(10, foeCardLevel(rule.foeLevel) + 3))).toBe(true);
+    expect(deckProblems(loaner)).toEqual([]);
+    const p = newPlayer(rng);
+    const r = battleReward(p, true, 'story', rng, 0, 0);
+    expect(r.dust).toBeGreaterThan(0);
+    expect(applyBattle(p, r, true, 'story', 0, 0).state.dust).toBe(r.dust);
+  });
+  it('early floors give the bot less life', () => {
+    expect(foeLife(0)).toBeLessThan(foeLife(4));
+    const rng = mulberry32(1);
+    const s = createMatch({ seed: 1, playerDeck: toPlayCards(buildBotDeck(rng, 1)), botDeck: toPlayCards(buildBotDeck(rng, 1)), botLife: foeLife(0) });
+    expect(s.sides[1].life).toBe(foeLife(0));
   });
 });

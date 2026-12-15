@@ -31,6 +31,7 @@ export interface PlayerState {
   decks: Deck[];
   activeDeck: string;
   storyBeaten: string[]; // "chapter-fight" keys
+  storyLosses?: Record<string, number>; // losses per fight, to offer the loaner deck after a couple
   stats: { wins: number; losses: number; taps: number; merges: number; packs: number };
   tutorial: number;
 }
@@ -352,14 +353,37 @@ export function deckSize(p: PlayerState, d: Deck): number {
 // ---------- battles ----------
 export const SPECIES_GIFT = 6;
 
-/** A borrowed deck for a fight you can't build a full deck for yet (like a species you don't own). */
+/** Card level the story bot's Mobs have at this foe level (see buildBotDeck). */
+export function foeCardLevel(foeLevel: number): number {
+  return Math.min(10, 1 + Math.floor((foeLevel - 1) / 3));
+}
+
+/** Loaner cards are 3 levels above the bot's (one stat step: +1 at levels 4, 7 and 10), so they can actually win. */
+export const LOANER_BONUS = 3;
+export const LOANER_BOSS_BONUS = 3;
+
+/**
+ * A borrowed deck: offered for fights you can't build a full deck for yet (like a species you don't own),
+ * and always offered for bosses. Its cards are leveled to match the bot's.
+ */
 export function rentalDeck(rng: Rng, rule: FightRule): DeckList {
-  const d = buildBotDeck(rng, Math.max(1, rule.foeLevel - 1), { species: rule.species ?? ['human', 'goblin'], budget: rule.budget, maxRarity: rule.maxRarity });
-  d.cards.forEach((c) => { if (c.type === 'mob') c.level = 1; });
+  const species = rule.species ?? loanerSpecies(rule);
+  const d = buildBotDeck(rng, rule.foeLevel, { species, budget: rule.budget, maxRarity: rule.maxRarity });
+  const level = Math.min(10, foeCardLevel(rule.foeLevel) + (rule.boss ? LOANER_BOSS_BONUS : LOANER_BONUS));
+  d.cards.forEach((c) => { if (c.type === 'mob') c.level = level; });
   return d;
 }
 
-export interface BattleReward { coins: number; xp: number; packs: Card[][]; note: string[] }
+/** Two species that do well against this fight's opponent (from bot-vs-bot playtests). */
+function loanerSpecies(rule: FightRule): SpeciesId[] {
+  const pairs: Record<SpeciesId, SpeciesId[]> = {
+    goblin: ['goblin', 'alien'], human: ['goblin', 'alien'], undead: ['goblin', 'construct'], critter: ['goblin', 'alien'],
+    wizard: ['goblin', 'undead'], alien: ['goblin'], construct: ['wizard', 'goblin'],
+  };
+  return pairs[rule.foe[0]] ?? ['human', 'goblin'];
+}
+
+export interface BattleReward { coins: number; xp: number; dust: number; packs: Card[][]; note: string[] }
 
 export function canAffordFight(p: PlayerState): boolean { return p.sparks >= SPARKS_PER_FIGHT; }
 export function payFight(p: PlayerState): PlayerState { return { ...p, sparks: p.sparks - SPARKS_PER_FIGHT }; }
@@ -367,12 +391,14 @@ export function payFight(p: PlayerState): PlayerState { return { ...p, sparks: p
 export function battleReward(p: PlayerState, won: boolean, mode: 'practice' | 'story', rng: Rng, chapter = 0, fight = 0): BattleReward {
   const note: string[] = [];
   const packs: Card[][] = [];
-  if (mode === 'practice') return { coins: 0, xp: won ? 15 : 5, packs, note: ['Practice gives a little XP, but no coins.'] };
-  if (!won) return { coins: 10, xp: 15, packs, note };
+  if (mode === 'practice') return { coins: 0, xp: won ? 15 : 5, dust: 0, packs, note: ['Practice gives a little XP, but no coins.'] };
+  if (!won) return { coins: 15, xp: 15, dust: 5, packs, note };
   let coins = 50 + chapter * 15;
   let xp = 40 + chapter * 10;
+  // Dust from every win, so your cards can level up alongside the bot's.
+  let dust = 20 + chapter * 15;
   const first = !p.storyBeaten.includes(fightKey(chapter, fight));
-  if (first) { coins += 100; xp += 40; note.push('First clear bonus: +100 coins.'); }
+  if (first) { coins += 100; xp += 40; dust += 50; note.push('First clear bonus: +100 coins and +50 Dust.'); }
   const rule = CHAPTERS[chapter]?.fights[fight];
   if (first && rule?.species) {
     // Species-only fights hand out a starter set of that species, so you can build your own deck for it later.
@@ -385,17 +411,25 @@ export function battleReward(p: PlayerState, won: boolean, mode: 'practice' | 's
     packs.push(rollPack(rng, p.level + 10));
     note.push('Boss beaten! Free pack added to your collection.');
   }
-  return { coins, xp, packs, note };
+  return { coins, xp, dust, packs, note };
 }
 
 export function applyBattle(p: PlayerState, r: BattleReward, won: boolean, mode: 'practice' | 'story', chapter = 0, fight = 0): XpResult {
   const key = fightKey(chapter, fight);
   const beaten = mode === 'story' && won && !p.storyBeaten.includes(key) ? [...p.storyBeaten, key] : p.storyBeaten;
   const base: PlayerState = {
-    ...p, coins: p.coins + r.coins, collection: [...p.collection, ...r.packs.flat()], storyBeaten: beaten,
+    ...p, coins: p.coins + r.coins, dust: p.dust + (r.dust ?? 0), collection: [...p.collection, ...r.packs.flat()], storyBeaten: beaten,
+    storyLosses: mode === 'story' && !won ? { ...(p.storyLosses ?? {}), [key]: (p.storyLosses?.[key] ?? 0) + 1 } : p.storyLosses,
     stats: { ...p.stats, wins: p.stats.wins + (won ? 1 : 0), losses: p.stats.losses + (won ? 0 : 1) },
   };
   return addXp(base, r.xp);
+}
+
+/** Losses on a fight before its loaner deck is offered (bosses always offer one). */
+export const LOANER_AFTER_LOSSES = 2;
+export function offerLoaner(p: PlayerState, chapter: number, fight: number): boolean {
+  const rule = CHAPTERS[chapter].fights[fight];
+  return !!rule.boss || (p.storyLosses?.[fightKey(chapter, fight)] ?? 0) >= LOANER_AFTER_LOSSES || !canFillDeck(p, rule);
 }
 
 /** A fight is open once the one before it has been beaten. */

@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { CHAPTERS, FightRule, RARITIES, SPARKS_PER_FIGHT, SPECIES } from '../game/data';
+import { CHAPTERS, foeLife, FightRule, RARITIES, SPARKS_PER_FIGHT, SPECIES } from '../game/data';
 import { BOT_TIER_TEXT, botMatchDeck, botTier, bossCard, buildBotDeck } from '../game/bot';
 import { createMatch, deckProblems, fightProblems, MatchState, toPlayCards } from '../game/match';
-import { SPECIES_GIFT, activeDeck, autoBuild, canFillDeck, deckList, fightKey, fightUnlocked, payFight, rentalDeck, saveDeck } from '../game/player';
+import { SPECIES_GIFT, activeDeck, autoBuild, canFillDeck, deckList, fightKey, fightUnlocked, offerLoaner, payFight, rentalDeck, saveDeck } from '../game/player';
 import { CREATURE_BY_ID } from '../game/data';
 import jokes from '../content/jokes.json';
 import { MatchView } from './MatchView';
@@ -50,7 +50,7 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
     const state = createMatch({
       seed: Math.floor(Math.random() * 2 ** 31), playerDeck: toPlayCards(rental ? rentalDeck(rng, rule) : list), botDeck: botMatchDeck(rng, rule),
       playerName: 'You', botName: boss ? CREATURE_BY_ID[rule.boss!].name : rule.name.replace(/^.*?: /, ''), botStartsWith: boss,
-      first: free ? 0 : undefined,
+      first: free ? 0 : undefined, botLife: foeLife(chapter),
     });
     setPrep(null);
     setMatch({ mode: 'story', botLevel: rule.foeLevel, chapter, fight, state, tutorial: free });
@@ -68,6 +68,7 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
   const prepRule = prep ? CHAPTERS[prep.chapter].fights[prep.fight] : null;
   const prepIssues = prepRule ? [...problems, ...fightProblems(list, prepRule)] : [];
   const needRental = prepRule ? !canFillDeck(player, prepRule) : false;
+  const loaner = prep ? offerLoaner(player, prep.chapter, prep.fight) : false;
 
   return (
     <div className="screen play">
@@ -128,18 +129,23 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2>{prepRule.name}</h2>
             <div className="rules">{ruleText(prepRule).map((r) => <div key={r}>{r}</div>)}</div>
-            <p className="muted">Opponent: {prepRule.foe.map((s) => SPECIES[s].name).join(' and ')}, level {prepRule.foeLevel}. {prepRule.boss ? `Starts with ${CREATURE_BY_ID[prepRule.boss].name} in hand.` : ''}</p>
+            <p className="muted">Opponent: {prepRule.foe.map((s) => SPECIES[s].name).join(' and ')}, level {prepRule.foeLevel}. Their life: {foeLife(prep.chapter)}. {prepRule.boss ? `${CREATURE_BY_ID[prepRule.boss].name} shows up a few turns in.` : ''}</p>
             <p>Deck: <b>{deck.name}</b> · {list.cards.length} cards · {list.cards.reduce((s, c) => s + RARITIES[c.rarity].points, 0)} rarity pts</p>
             {needRental ? (
               <div className="rental-note small">
-                <b>You don't have enough cards for this fight yet.</b> Borrow a rental deck{prepRule.species ? ` of ${prepRule.species.map((s) => SPECIES[s].name).join(' and ')}` : ''} instead.
+                <b>You don't have enough cards for this fight yet.</b> Borrow the loaner deck{prepRule.species ? ` of ${prepRule.species.map((s) => SPECIES[s].name).join(' and ')}` : ''} instead.
                 {prepRule.species && !player.storyBeaten.includes(fightKey(prep.chapter, prep.fight)) ? ` Win it and you keep ${SPECIES_GIFT} ${prepRule.species.map((s) => SPECIES[s].name).join(' and ')} cards to start your own.` : ''}
               </div>
-            ) : prepIssues.length > 0 && <div className="warn small">{prepIssues.map((x) => <div key={x}>{x}</div>)}</div>}
+            ) : (
+              <>
+                {loaner && <div className="rental-note small"><b>{prepRule.boss ? 'Boss fight.' : 'Tough one?'}</b> Borrow the loaner deck. Its cards are leveled up to beat this fight.</div>}
+                {prepIssues.length > 0 && <div className="warn small">{prepIssues.map((x) => <div key={x}>{x}</div>)}</div>}
+              </>
+            )}
             <div className="detail-actions">
-              {needRental && (
-                <button className="btn big" onClick={() => startStory(prep.chapter, prep.fight, true)}>
-                  Fight with a rental deck · <Icon name="icon-mojo" emoji="⚡" size={18} /> {SPARKS_PER_FIGHT}
+              {loaner && (
+                <button className={`btn ${needRental ? 'big' : ''}`} onClick={() => startStory(prep.chapter, prep.fight, true)}>
+                  Fight with the loaner deck · <Icon name="icon-mojo" emoji="⚡" size={18} /> {SPARKS_PER_FIGHT}
                 </button>
               )}
               {prepIssues.length > 0 && !needRental && (
