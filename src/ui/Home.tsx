@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { MANAGERS, SPARKS_PER_FIGHT, TAP_UPGRADE } from '../game/data';
-import { buyManager, buyTapUpgrade, hypePerTap, idleRate, managerCost, tap, tapUpgradeCost } from '../game/player';
+import { DAILY_SPARKS, UPGRADE_SPARKS_PER_DAY, buyManager, buyTapUpgrade, hypePerTap, idleRate, managerCost, tap, tapUpgradeCost, upgradeSparks } from '../game/player';
 import jokes from '../content/jokes.json';
 import { fmt, useStore } from './store';
 import { Icon } from './Icon';
@@ -24,7 +24,8 @@ export function Home() {
   };
 
   const levelUpToast = (gained: number, sparks: number) => {
-    toast(gained ? `+${sparks} Sparks! And you're level ${player.level + gained}.` : `+${sparks} Sparks!`, 'good');
+    const sp = sparks ? `+${sparks} Sparks!` : 'Level up! (Daily Sparks from level-ups are maxed.)';
+    toast(gained ? `${sp} And you're level ${player.level + gained}.` : sp, 'good');
   };
 
   return (
@@ -32,7 +33,7 @@ export function Home() {
       <div className="tapper-card">
         <div className="tapper-title">Fan Mail Desk</div>
         <div className="tapper-sub"><Icon name="icon-hype" emoji="👆" size={18} /> <b>{fmt(player.hype)}</b> Hype · {fmt(hypePerTap(player))} per tap · {fmt(idleRate(player))}/sec from managers</div>
-        <div className="tapper-sub muted">Hype buys level-ups below. Every level-up gives Sparks <Icon name="icon-mojo" emoji="⚡" size={14} />, and each story fight costs {SPARKS_PER_FIGHT}.</div>
+        <div className="tapper-sub muted">Hype buys level-ups below. Level-ups give Sparks <Icon name="icon-mojo" emoji="⚡" size={14} /> (up to {UPGRADE_SPARKS_PER_DAY} a day). You also get {DAILY_SPARKS} free each day and 1 every 45 minutes. Each story fight costs {SPARKS_PER_FIGHT}.</div>
         <div data-tut="tap" className={`tap-zone ${squish ? 'squish' : ''}`} onPointerDown={onTap}>
           <div className="tap-mail"><Icon name="icon-tap" emoji="📬" size={150} /></div>
           <div className="tap-hint">TAP!</div>
@@ -44,8 +45,8 @@ export function Home() {
       <div className="list">
         <UpgradeRow
           emoji="📣" icon="icon-megaphone" name="Louder Fans" detail={`Level ${player.tapLevel} · ${fmt(hypePerTap(player))}/tap now · next level +1/tap`}
-          sparks={TAP_UPGRADE.sparks} cost={tapUpgradeCost(player)} coins={player.hype}
-          onBuy={() => update((p) => { const r = buyTapUpgrade(p); if (!r) return p; levelUpToast(r.levelsGained, TAP_UPGRADE.sparks); return r.state; })}
+          sparks={upgradeSparks(player, TAP_UPGRADE.sparks)} cost={tapUpgradeCost(player)} coins={player.hype}
+          onBuy={() => update((p) => { const r = buyTapUpgrade(p); if (!r) return p; levelUpToast(r.levelsGained, r.sparks); return r.state; })}
         />
       </div>
 
@@ -61,8 +62,8 @@ export function Home() {
             <UpgradeRow
               key={m.id} img={m.art} emoji={m.emoji} name={m.name} tut={m.id === 'intern' ? 'hire' : undefined}
               detail={owned ? `Level ${owned} · earns ${fmt(m.rate * owned)}/sec · next level +${fmt(m.rate)}/sec` : `Hire to earn ${fmt(m.rate)}/sec, even while you're away`}
-              sparks={m.sparks} cost={managerCost(player, m.id)} coins={player.hype}
-              onBuy={() => update((p) => { const r = buyManager(p, m.id); if (!r) return p; levelUpToast(r.levelsGained, m.sparks); return r.state; })}
+              sparks={upgradeSparks(player, m.sparks)} cost={managerCost(player, m.id)} coins={player.hype}
+              onBuy={() => update((p) => { const r = buyManager(p, m.id); if (!r) return p; levelUpToast(r.levelsGained, r.sparks); return r.state; })}
             />
           );
         })}
@@ -79,7 +80,7 @@ function UpgradeRow({ emoji, icon, img, name, detail, cost, coins, onBuy, tut, s
       {img && imgOk ? <img className="row-img" src={`art/${img}.webp`} alt="" onError={() => setImgOk(false)} /> : <span className="row-emoji">{icon ? <Icon name={icon} emoji={emoji} size={36} /> : emoji}</span>}
       <div className="row-main">
         <div className="row-name">{name}</div>
-        <div className="row-detail">{detail} · <b>+{sparks}</b> <Icon name="icon-mojo" emoji="⚡" size={12} /></div>
+        <div className="row-detail">{detail} · {sparks > 0 ? <><b>+{sparks}</b> <Icon name="icon-mojo" emoji="⚡" size={12} /></> : <span className="muted">Sparks maxed today</span>}</div>
       </div>
       <button data-tut={tut} className="btn buy" disabled={coins < cost} onClick={onBuy}><Icon name="icon-hype" emoji="👆" size={16} /> {fmt(cost)}</button>
     </div>

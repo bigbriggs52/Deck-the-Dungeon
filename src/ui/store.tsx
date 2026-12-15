@@ -1,5 +1,5 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { PlayerState, collectIdle, idleRate, load, save, wipeSave } from '../game/player';
+import { PlayerState, collectIdle, collectSparks, idleRate, load, save, wipeSave } from '../game/player';
 
 interface Toast { id: number; text: string; kind?: 'good' | 'bad' | 'info' }
 
@@ -20,6 +20,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [welcomeBack, setWelcomeBack] = useState<{ earned: number; ms: number } | null>(null);
   const toastId = useRef(0);
+  const toastRef = useRef<(text: string, kind?: Toast['kind']) => void>(() => {});
   const first = useRef(true);
 
   // Offline earnings once on start.
@@ -36,7 +37,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // Managers tick every second while the app is open.
   useEffect(() => {
     const t = setInterval(() => {
-      setPlayer((p) => (idleRate(p) > 0 ? collectIdle(p, Date.now()).state : { ...p, lastSeen: Date.now() }));
+      const now = Date.now();
+      setPlayer((p) => {
+        const idle = idleRate(p) > 0 ? collectIdle(p, now).state : { ...p, lastSeen: now };
+        const sp = collectSparks(idle, now);
+        if (sp.daily || sp.trickle > 1) {
+          const parts = [sp.daily ? `+${sp.daily} daily Sparks` : '', sp.trickle > 1 ? `+${sp.trickle} Sparks while you were away` : ''].filter(Boolean);
+          setTimeout(() => toastRef.current(parts.join(' and ') + '!', 'good'), 0);
+        }
+        return sp.state;
+      });
     }, 1000);
     return () => clearInterval(t);
   }, []);
@@ -58,6 +68,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setToasts((t) => [...t.slice(-3), { id, text, kind }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 2600);
   }, []);
+  toastRef.current = toast;
   const reset = useCallback(() => {
     wipeSave();
     location.reload();

@@ -324,9 +324,22 @@ export const CHAPTERS: ChapterDef[] = [
     { name: 'Anything Goes', budget: 100, foe: ['construct', 'critter', 'undead'], foeLevel: 24 },
     { name: 'BOSS: Robo-Vac of Doom', budget: 100, foe: ['construct'], foeLevel: 26, boss: 'robovac-of-doom' },
   ] },
+  { id: 6, name: 'Floor 6: The Rooftop Afterparty', blurb: 'Everyone who lost on the way up is here. They want a rematch.', fights: [
+    { name: 'Velvet Rope', budget: 100, foe: ['human', 'goblin'], foeLevel: 26 },
+    { name: 'Wizards and Aliens Only: Cosmic DJ Set', budget: 100, species: ['wizard', 'alien'], foe: ['undead'], foeLevel: 27 },
+    { name: 'Two Species Max: Plus-Ones', budget: 105, maxSpecies: 2, foe: ['alien', 'wizard'], foeLevel: 27 },
+    { name: 'Goblins Only: Open Bar', budget: 105, species: ['goblin'], foe: ['critter', 'human'], foeLevel: 28 },
+    { name: 'Legendary and Below: Dress Code', budget: 110, maxRarity: 4, foe: ['undead', 'construct'], foeLevel: 29 },
+    { name: 'BOSS: Lich Gamer', budget: 110, foe: ['undead'], foeLevel: 30, boss: 'lich-gamer' },
+  ] },
 ];
 
 export const SPARKS_PER_FIGHT = 5;
+/** Beaten bosses can be fought again, harder, for bonus rewards. */
+export const REMATCH_LEVELS = 8;
+export function rematchRule(rule: FightRule): FightRule {
+  return { ...rule, name: `Rematch: ${rule.name.replace(/^BOSS: /, '')}`, foeLevel: rule.foeLevel + REMATCH_LEVELS, budget: rule.budget + 10 };
+}
 export const PACK_PRICE = 200;
 /** Story opponents start with less life on the early floors, so new players get a gentler start. */
 export const FOE_LIFE_BY_FLOOR = [18, 20, 22, 25, 25, 25];

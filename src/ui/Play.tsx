@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CHAPTERS, foeLife, FightRule, RARITIES, SPARKS_PER_FIGHT, SPECIES } from '../game/data';
+import { CHAPTERS, foeLife, rematchRule, FightRule, RARITIES, SPARKS_PER_FIGHT, SPECIES } from '../game/data';
 import { BOT_TIER_TEXT, botMatchDeck, botTier, bossCard, buildBotDeck } from '../game/bot';
 import { createMatch, deckProblems, fightProblems, MatchState, toPlayCards } from '../game/match';
 import { SPECIES_GIFT, activeDeck, autoBuild, canFillDeck, deckList, fightKey, fightUnlocked, offerLoaner, payFight, rentalDeck, saveDeck } from '../game/player';
@@ -13,6 +13,7 @@ import { useStore } from './store';
 export interface MatchSetup {
   mode: 'practice' | 'story';
   tutorial?: boolean;
+  rematch?: boolean;
   botLevel: number;
   chapter: number;
   fight: number;
@@ -38,8 +39,9 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
   const list = deckList(player, deck);
   const problems = deckProblems(list);
 
-  const startStory = (chapter: number, fight: number, rental = false) => {
-    const rule = CHAPTERS[chapter].fights[fight];
+  const startStory = (chapter: number, fight: number, rental = false, rematch = false) => {
+    const base = CHAPTERS[chapter].fights[fight];
+    const rule = rematch ? rematchRule(base) : base;
     const issues = rental ? [] : [...deckProblems(list), ...fightProblems(list, rule)];
     if (issues.length) { toast(issues[0], 'bad'); return; }
     const free = tutorialFight && chapter === 0 && fight === 0;
@@ -50,10 +52,10 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
     const state = createMatch({
       seed: Math.floor(Math.random() * 2 ** 31), playerDeck: toPlayCards(rental ? rentalDeck(rng, rule) : list), botDeck: botMatchDeck(rng, rule),
       playerName: 'You', botName: boss ? CREATURE_BY_ID[rule.boss!].name : rule.name.replace(/^.*?: /, ''), botStartsWith: boss,
-      first: free ? 0 : undefined, botLife: foeLife(chapter),
+      first: free ? 0 : undefined, botLife: rematch ? 25 : foeLife(chapter),
     });
     setPrep(null);
-    setMatch({ mode: 'story', botLevel: rule.foeLevel, chapter, fight, state, tutorial: free });
+    setMatch({ mode: 'story', botLevel: rule.foeLevel, chapter, fight, state, tutorial: free, rematch });
   };
 
   const startPractice = () => {
@@ -161,6 +163,11 @@ export function Play({ onNavigate }: { onNavigate: (tab: string) => void }) {
               <button className={`btn ${needRental ? 'ghost' : 'big'}`} disabled={prepIssues.length > 0} onClick={() => startStory(prep.chapter, prep.fight)}>
                 Fight · {tutorialFight && prep.chapter === 0 && prep.fight === 0 ? 'free' : <><Icon name="icon-mojo" emoji="⚡" size={18} /> {SPARKS_PER_FIGHT}</>}
               </button>
+              {prepRule.boss && player.storyBeaten.includes(fightKey(prep.chapter, prep.fight)) && (
+                <button className="btn" disabled={prepIssues.length > 0} onClick={() => startStory(prep.chapter, prep.fight, false, true)}>
+                  Rematch (level {rematchRule(prepRule).foeLevel}, bonus coins and Dust) · <Icon name="icon-mojo" emoji="⚡" size={18} /> {SPARKS_PER_FIGHT}
+                </button>
+              )}
               <button className="btn ghost" onClick={() => setPrep(null)}>Back</button>
             </div>
           </div>

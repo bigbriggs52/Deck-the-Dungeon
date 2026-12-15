@@ -150,11 +150,11 @@ export function createMatch(opts: {
   };
   const sides: [SideState, SideState] = [mk(opts.playerDeck, opts.playerName ?? 'You'), mk(opts.botDeck, opts.botName ?? 'Bot')];
   if (opts.botLife) sides[1].life = opts.botLife;
-  // The boss shows up a few draws in rather than sitting in the opening hand, so you get a few turns to set up.
-  if (opts.botStartsWith) sides[1].deck.splice(Math.min(BOSS_DRAW, sides[1].deck.length), 0, opts.botStartsWith);
   const first: Side = opts.first ?? (rng() < 0.5 ? 0 : 1);
   const second = sides[first === 0 ? 1 : 0];
   for (let i = 0; i < SECOND_PLAYER_BONUS_CARDS && second.deck.length; i++) second.hand.push(second.deck.shift()!);
+  // The boss shows up a few draws in rather than sitting in the opening hand, so you get a few turns to set up.
+  if (opts.botStartsWith) sides[1].deck.splice(Math.min(BOSS_DRAW, sides[1].deck.length), 0, opts.botStartsWith);
   const state: MatchState = {
     seed: opts.seed, rngState: Math.floor(rng() * 2 ** 31), turn: 1, active: first, phase: 'main', attackers: [],
     sides, log: [`${sides[first].name} go${first === 0 ? '' : 'es'} first.`, `${second.name} go${first === 0 ? 'es' : ''} second and draw${first === 0 ? 's' : ''} an extra card.`], result: null,

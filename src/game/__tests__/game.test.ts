@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { mulberry32 } from '../rng';
 import { hotZone, mergeMobs, rarityFromRolls, rollMob, rollPack, rollsForRarity, MobCard, mobStats, cardCost, rarityPoints } from '../cards';
-import { CHAPTERS, CREATURE_BY_ID, foeLife } from '../data';
+import { CHAPTERS, CREATURE_BY_ID, foeLife, rematchRule } from '../data';
 import {
   BOSS_DRAW, createMatch, deckProblems, fightProblems, toPlayCards, endTurn, resolveCombat, playLand, castCard, canAfford, MatchState,
 } from '../match';
 import { buildBotDeck, botTurn, botBlocks, BotTier, bossCard, botMatchDeck } from '../bot';
-import { newPlayer, activeDeck, deckList, autoBuild, buyPack, tap, buyTapUpgrade, battleReward, applyBattle, fightUnlocked, recycleCards, addXp, planAutoMerge, autoMerge, mergeSafety, CARDS_PER_DECK, canFillDeck, rentalDeck, SPECIES_GIFT, foeCardLevel } from '../player';
+import { newPlayer, activeDeck, deckList, autoBuild, buyPack, tap, buyTapUpgrade, battleReward, applyBattle, fightUnlocked, recycleCards, addXp, planAutoMerge, autoMerge, mergeSafety, CARDS_PER_DECK, canFillDeck, rentalDeck, SPECIES_GIFT, foeCardLevel, collectSparks, DAILY_SPARKS, TRICKLE_MS, TRICKLE_CAP, UPGRADE_SPARKS_PER_DAY, fightKey } from '../player';
 
 describe('cards', () => {
   it('hot zone widens from 90 to 80', () => {
@@ -222,5 +222,38 @@ describe('playtest fixes', () => {
     const rng = mulberry32(1);
     const s = createMatch({ seed: 1, playerDeck: toPlayCards(buildBotDeck(rng, 1)), botDeck: toPlayCards(buildBotDeck(rng, 1)), botLife: foeLife(0) });
     expect(s.sides[1].life).toBe(foeLife(0));
+  });
+  it('the player who goes second draws an extra card', () => {
+    const rng = mulberry32(2);
+    const s = createMatch({ seed: 2, playerDeck: toPlayCards(buildBotDeck(rng, 1)), botDeck: toPlayCards(buildBotDeck(rng, 1)), first: 0 });
+    expect(s.sides[0].hand.length).toBe(7);
+    expect(s.sides[1].hand.length).toBe(8);
+  });
+  it('Sparks: daily gift once a day, slow trickle, capped level-up Sparks', () => {
+    const t0 = new Date(2026, 0, 1, 9).getTime();
+    let p = newPlayer(mulberry32(4), t0);
+    const start = p.sparks;
+    expect(collectSparks(p, t0 + 1000).daily).toBe(0); // same day as the save was made
+    const later = collectSparks(p, t0 + 2 * TRICKLE_MS + 5);
+    expect(later.trickle).toBe(2);
+    const nextDay = collectSparks(later.state, t0 + 24 * 3600 * 1000);
+    expect(nextDay.daily).toBe(DAILY_SPARKS);
+    expect(nextDay.trickle).toBe(TRICKLE_CAP);
+    p = { ...p, hype: 1e12 };
+    let got = 0;
+    for (let i = 0; i < 20; i++) { const r = buyTapUpgrade(p, t0)!; got += r.sparks; p = r.state; }
+    expect(got).toBe(UPGRADE_SPARKS_PER_DAY);
+    expect(p.sparks).toBe(start + UPGRADE_SPARKS_PER_DAY);
+  });
+  it('Floor 6 exists and boss rematches pay a bonus', () => {
+    expect(CHAPTERS.length).toBe(6);
+    const rng = mulberry32(6);
+    let p = newPlayer(rng);
+    p = { ...p, storyBeaten: [fightKey(0, 5)] };
+    const normal = battleReward(p, true, 'story', rng, 0, 5);
+    const rematch = battleReward(p, true, 'story', rng, 0, 5, true);
+    expect(rematch.coins).toBeGreaterThan(normal.coins);
+    expect(rematch.dust).toBeGreaterThan(normal.dust);
+    expect(rematchRule(CHAPTERS[0].fights[5]).foeLevel).toBeGreaterThan(CHAPTERS[0].fights[5].foeLevel);
   });
 });
