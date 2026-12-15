@@ -396,7 +396,7 @@ export function battleReward(p: PlayerState, won: boolean, mode: 'practice' | 's
   let coins = 50 + chapter * 15;
   let xp = 40 + chapter * 10;
   // Dust from every win, so your cards can level up alongside the bot's.
-  let dust = 20 + chapter * 15;
+  let dust = 30 + chapter * 20;
   const first = !p.storyBeaten.includes(fightKey(chapter, fight));
   if (first) { coins += 100; xp += 40; dust += 50; note.push('First clear bonus: +100 coins and +50 Dust.'); }
   const rule = CHAPTERS[chapter]?.fights[fight];

@@ -184,7 +184,7 @@ export function artKey(card: PlayCard): string {
 // ---- Upgrades, recycling, merging ----
 export function upgradeCost(card: MobCard): number {
   if (card.level >= MAX_CARD_LEVEL) return Infinity;
-  return Math.round(10 * Math.pow(card.level, 1.6) * (1 + card.rarity * 0.5));
+  return Math.round(10 * Math.pow(card.level, 1.3) * (1 + card.rarity * 0.5));
 }
 
 /** Dust for recycling a card. */

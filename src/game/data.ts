@@ -34,7 +34,7 @@ export interface Special {
 
 export const SPECIALS: Record<SpecialId, Special> = {
   vibes: { id: 'vibes', name: 'Vibes', passive: true, cost: 0, target: 'none', text: () => 'Passive: no move, just vibes. Bigger stats instead.', tax: -1 },
-  rally: { id: 'rally', name: 'Team Huddle', passive: false, cost: 2, target: 'none', text: (n) => `Your other Mobs get +${n} Power this turn.`, tax: 2 },
+  rally: { id: 'rally', name: 'Team Huddle', passive: false, cost: 1, target: 'none', text: (n) => `Your other Mobs get +${n} Power this turn.`, tax: 2 },
   heckle: { id: 'heckle', name: 'Heckle', passive: false, cost: 1, target: 'enemyMob', text: (n) => `An enemy Mob gets -${n + 2} Power this turn.`, tax: 1 },
   swarm: { id: 'swarm', name: 'Dogpile', passive: true, cost: 0, target: 'none', text: (n) => `Passive: +${n} Power for each other Mob of this species you have out.`, tax: 2 },
   draw: { id: 'draw', name: 'Snack Break', passive: false, cost: 2, target: 'none', text: () => 'Draw a card.', tax: 1 },
@@ -47,7 +47,7 @@ export const SPECIALS: Record<SpecialId, Special> = {
   lastword: { id: 'lastword', name: 'Last Words', passive: true, cost: 0, target: 'none', text: (n) => `Passive: when this dies, another of your Mobs gets +${n} Power and +${n} Defense.`, tax: 1 },
   tax: { id: 'tax', name: 'Audit', passive: false, cost: 1, target: 'none', text: () => 'Your opponent discards a random card.', tax: 1 },
   stare: { id: 'stare', name: 'The Stare', passive: false, cost: 1, target: 'enemyMob', text: () => "Tap an enemy Mob. It can't block this turn.", tax: 1 },
-  hype: { id: 'hype', name: 'Hype Man', passive: false, cost: 1, target: 'ownMob', text: (n) => `Another of your Mobs gets +${n} Power and +${n} Defense this turn.`, tax: 1 },
+  hype: { id: 'hype', name: 'Hype Man', passive: false, cost: 1, target: 'ownMob', text: (n) => `Another of your Mobs gets +${n + 1} Power and +${n + 1} Defense this turn.`, tax: 1 },
   bodyguard: { id: 'bodyguard', name: 'Bodyguard', passive: true, cost: 0, target: 'none', text: (n) => `Passive: your other Mobs of a different species get +${Math.max(1, n - 1)} Defense.`, tax: 2 },
   zap: { id: 'zap', name: 'Zap', passive: false, cost: 2, target: 'enemyMob', text: (n) => `Deal ${n + 1} damage to an enemy Mob.`, tax: 2 },
   bonk: { id: 'bonk', name: 'Face Bonk', passive: false, cost: 1, target: 'none', text: (n) => `Deal ${n} damage to the other contestant.`, tax: 1 },
@@ -85,9 +85,9 @@ export const CREATURES: Creature[] = [
   C('gym-bro', 'Gym Bro', 'human', 3, 6, '💪', 'Never skips arm day. Always skips leg day.'),
   C('influencer', 'Dungeon Influencer', 'human', 2, 3, '🤳', "Don't forget to like and subscribe before you die."),
   C('mall-cop', 'Mall Cop', 'human', 1, 2, '👮', 'Patrols the dungeon on a wobbly scooter.'),
-  C('grandma-knitter', 'Grandma Knits', 'human', 2, 4, '👵', 'Knitted chainmail. Very itchy. Very strong.'),
+  C('grandma-knitter', 'Grandma Knits', 'human', 2, 5, '👵', 'Knitted chainmail. Very itchy. Very strong.'),
   C('pizza-guy', 'Lost Pizza Guy', 'human', 1, 2, '🍕', 'Thirty minutes or it is free. It has been six days.'),
-  C('camp-counselor', 'Camp Counselor', 'human', 3, 5, '📣', 'Who is ready for a TRUST FALL into the pit?'),
+  C('camp-counselor', 'Camp Counselor', 'human', 3, 6, '📣', 'Who is ready for a TRUST FALL into the pit?'),
   C('dad-bbq', 'BBQ Dad', 'human', 4, 7, '🍖', "Hi hungry, I'm Dad."),
   // Wizards
   C('sneezeomancer', 'Sneezeomancer', 'wizard', 2, 3, '🤧', 'Knows one spell. It is "achoo".'),
@@ -137,7 +137,7 @@ export const CREATURES: Creature[] = [
   C('raccoon-accountant', 'Raccoon Accountant', 'critter', 2, 3, '🦝', 'If it was on sale, it is basically free.'),
   C('tax-possum', 'Tax Possum', 'critter', 1, 1, '💼', 'Plays dead every April.'),
   C('pigeon-mailman', 'Pigeon Mail Carrier', 'critter', 1, 2, '🐦', 'Delivers 30% of letters. Eats the rest.'),
-  C('squirrel-thief', 'Squirrel Burglar', 'critter', 2, 3, '🐿️', 'Acorns, coins, your car keys. All his.'),
+  C('squirrel-thief', 'Squirrel Burglar', 'critter', 2, 4, '🐿️', 'Acorns, coins, your car keys. All his.'),
   C('rat-chef', 'Food Truck Rat', 'critter', 3, 6, '🐀', 'Five-star food truck. Zero health inspections.'),
   C('frog-lifeguard', 'Frog Lifeguard', 'critter', 2, 4, '🐸', 'No running near the lava.'),
   C('snail-courier', 'Jetpack Snail', 'critter', 3, 6, '🐌', 'Rocket powered. Still late.'),
@@ -228,7 +228,7 @@ export const SPELLS: SpellTemplate[] = [
   { id: 'free-pizzas', name: '8 Free Pizzas', cost: 3, base: 2, effect: 'pizza', target: 'none', emoji: '🍕', flavor: 'Nobody ordered them. Everybody eats.' },
   { id: 'banana-peel', name: 'Banana Peel', cost: 1, base: 2, effect: 'damage', target: 'enemyMob', emoji: '🍌', flavor: 'A classic for a reason.' },
   { id: 'canon-event', name: "Don't Interfere", cost: 2, base: 0, effect: 'bounce', target: 'enemyMob', emoji: '🕸️', flavor: 'It is a canon event. Go home.' },
-  { id: 'wet-floor', name: 'Fake Wet Floor Sign', cost: 1, base: 0, effect: 'tapDown', target: 'enemyMob', emoji: '⚠️', flavor: 'The floor is not wet. They slip anyway.' },
+  { id: 'wet-floor', name: 'Fake Wet Floor Sign', cost: 0, base: 0, effect: 'tapDown', target: 'enemyMob', emoji: '⚠️', flavor: 'The floor is not wet. They slip anyway.' },
 ];
 export const SPELL_BY_ID: Record<string, SpellTemplate> = Object.fromEntries(SPELLS.map((c) => [c.id, c]));
 
@@ -250,7 +250,7 @@ export function spellText(t: SpellTemplate, n: number): string {
 export interface GadgetTemplate { id: string; name: string; cost: number; makes: number; emoji: string; flavor: string }
 export const GADGETS: GadgetTemplate[] = [
   { id: 'pet-rock', name: 'Pet Rock of Plenty', cost: 1, makes: 1, emoji: '🪨', flavor: 'Does nothing. Somehow pays the bills.' },
-  { id: 'extension-cord', name: 'Sketchy Extension Cord', cost: 3, makes: 2, emoji: '🔌', flavor: 'Seven power strips deep. Totally safe.' },
+  { id: 'extension-cord', name: 'Sketchy Extension Cord', cost: 2, makes: 2, emoji: '🔌', flavor: 'Seven power strips deep. Totally safe.' },
   { id: 'lucky-penny', name: 'Lucky Penny Jar', cost: 2, makes: 1, emoji: '🫙', flavor: 'Mostly pennies. One button. A tooth?' },
 ];
 export const GADGET_BY_ID: Record<string, GadgetTemplate> = Object.fromEntries(GADGETS.map((c) => [c.id, c]));
@@ -329,5 +329,5 @@ export const CHAPTERS: ChapterDef[] = [
 export const SPARKS_PER_FIGHT = 5;
 export const PACK_PRICE = 200;
 /** Story opponents start with less life on the early floors, so new players get a gentler start. */
-export const FOE_LIFE_BY_FLOOR = [14, 16, 18, 20, 20];
-export function foeLife(chapter: number): number { return FOE_LIFE_BY_FLOOR[chapter] ?? 20; }
+export const FOE_LIFE_BY_FLOOR = [18, 20, 22, 25, 25, 25];
+export function foeLife(chapter: number): number { return FOE_LIFE_BY_FLOOR[chapter] ?? 25; }
